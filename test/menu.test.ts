@@ -1,0 +1,83 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { describeMenu, fallbackChoice, validateChoice, type NpcSnap } from "../src/menu";
+import { classify } from "../src/roles";
+
+const boss: NpcSnap = {
+  name: "Goblin Boss",
+  speedFt: 30,
+  role: "Skirmisher",
+  state: "unhurt",
+  conditions: [],
+  multiattack: "The goblin makes two attacks with its Scimitar.",
+  activities: [
+    { key: "a1", uuid: "u1", label: "Scimitar", timing: "action", rangeFt: 5, targeted: true, maxTargets: 1, aims: "enemy", note: "" },
+    { key: "a2", uuid: "u2", label: "Shortbow", timing: "action", rangeFt: 80, targeted: true, maxTargets: 1, aims: "enemy", note: "" },
+    { key: "a3", uuid: "u3", label: "Nimble Escape", timing: "bonus", rangeFt: null, targeted: false, maxTargets: 0, aims: "any", note: "Disengage or Hide" },
+  ],
+  creatures: [
+    { name: "PT Fighter", uuid: "t1", side: "enemy", distanceFt: 25, state: "unhurt", conditions: [] },
+    { name: "PT Wizard", uuid: "t2", side: "enemy", distanceFt: 70, state: "hurt", conditions: [] },
+    { name: "Goblin", uuid: "t3", side: "ally", distanceFt: 10, state: "unhurt", conditions: [] },
+  ],
+};
+
+test("a legal choice passes, normalised", () => {
+  const c = validateChoice(
+    { move: { toward: "pt fighter" }, action: { use: "a1", targets: ["PT Fighter"] }, bonus: { use: "a3" }, say: "Die!", reason: "closest" },
+    boss,
+  );
+  assert.deepEqual(c.move, { toward: "PT Fighter", when: "before" });
+  assert.deepEqual(c.action, { use: "a1", targets: ["PT Fighter"] });
+  assert.deepEqual(c.bonus, { use: "a3" });
+});
+
+test("out of reach, wrong side, wrong timing and unknown options are refused with a reason", () => {
+  assert.throws(() => validateChoice({ action: { use: "a1", targets: ["PT Wizard"] } }, boss), /out of reach/);
+  assert.throws(() => validateChoice({ action: { use: "a2", targets: ["Goblin"] } }, boss), /not meant for/);
+  assert.throws(() => validateChoice({ action: { use: "a3" } }, boss), /not an action/);
+  assert.throws(() => validateChoice({ action: { use: "fireball" } }, boss), /not one of your options/);
+  assert.throws(() => validateChoice({ action: { use: "a2", targets: ["Dragon"] } }, boss), /not a creature you can see/);
+});
+
+test("dash doubles the reach of a move", () => {
+  assert.throws(() => validateChoice({ action: { use: "a1", targets: ["PT Wizard"] } }, boss), /out of reach/);
+  assert.equal(validateChoice({ action: { use: "dash" }, move: { toward: "PT Wizard" } }, boss).action.use, "dash");
+});
+
+test("multiattack lists legal attacks, capped", () => {
+  const c = validateChoice(
+    { action: { use: "multiattack", attacks: [{ use: "a1", targets: ["PT Fighter"] }, { use: "a1", targets: ["PT Fighter"] }] } },
+    boss,
+  );
+  assert.equal(c.action.attacks?.length, 2);
+  const five = Array.from({ length: 5 }, () => ({ use: "a1", targets: ["PT Fighter"] }));
+  assert.throws(() => validateChoice({ action: { use: "multiattack", attacks: five } }, boss), /at most/);
+  assert.throws(() => validateChoice({ action: { use: "multiattack", attacks: [] } }, { ...boss, multiattack: null }), /no Multiattack/);
+});
+
+test("the fallback closes in and strikes the nearest enemy, or dodges with nobody in sight", () => {
+  assert.deepEqual(fallbackChoice(boss).action, { use: "a1", targets: ["PT Fighter"] });
+  assert.deepEqual(fallbackChoice(boss).move, { toward: "PT Fighter", when: "before" });
+  assert.equal(fallbackChoice({ ...boss, creatures: [] }).action.use, "dodge");
+});
+
+test("the menu text lists actions, bonus actions and standard actions", () => {
+  const text = describeMenu(boss);
+  assert.match(text, /a1: Scimitar, range 5 ft, targets 1 enemy/);
+  assert.match(text, /Bonus actions[\s\S]*a3: Nimble Escape/);
+  assert.match(text, /multiattack: The goblin makes two attacks/);
+  assert.match(text, /- dodge:/);
+});
+
+test("roles follow the sheet", () => {
+  const act = (kind: string, rangeFt: number | null, aims: "enemy" | "ally" | "any" = "enemy", imposes = false) => ({ kind, rangeFt, aims, imposes });
+  const base = { hpMax: 20, ac: 13, speedFt: 30, stealthy: false, slippery: false };
+  assert.equal(classify({ ...base, activities: [act("attack", 150)] }).role, "Artillery");
+  assert.equal(classify({ ...base, hpMax: 80, activities: [act("attack", 5)] }).role, "Brute");
+  assert.equal(classify({ ...base, ac: 18, activities: [act("attack", 5)] }).role, "Soldier");
+  assert.equal(classify({ ...base, slippery: true, activities: [act("attack", 5)] }).role, "Skirmisher");
+  assert.equal(classify({ ...base, stealthy: true, activities: [act("attack", 5)] }).role, "Lurker");
+  assert.equal(classify({ ...base, activities: [act("save", 60, "enemy", true), act("save", 30, "enemy", true)] }).role, "Controller");
+  assert.equal(classify({ ...base, activities: [act("attack", 5), act("heal", 30, "ally")] }).leader, true);
+});

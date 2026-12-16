@@ -1,0 +1,6 @@
+{
+  "NOODLR_TOOLS.Settings.NpcTurns.Name": "Play NPC turns with a model",
+  "NOODLR_TOOLS.Settings.NpcTurns.Hint": "While Noodlr's hosted bot runs a combat with no Gamemaster online, a model chooses each non-player character's actions from its sheet and Midi QoL carries them out. Needs Midi QoL active; without it, or with this off, Noodlr's turn timer runs NPC turns.",
+  "NOODLR_TOOLS.Settings.NpcModel.Name": "Model for NPC turns (OpenRouter slug)",
+  "NOODLR_TOOLS.Settings.NpcModel.Hint": "Separate from Polly's chat model, and called far more often: once per NPC per round. Keep it fast and inexpensive; the default, deepseek/deepseek-v4.1-flash-1214, costs a small fraction of a cent per turn. An expensive model here can cost real money over a long fight. Uses Noodlr's provider settings (its OpenRouter key or custom endpoint)."
+}
