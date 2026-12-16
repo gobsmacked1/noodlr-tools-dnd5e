@@ -12,13 +12,37 @@ export interface Snapshot {
   tactics: string;
 }
 
-const plain = (html: unknown, cap: number): string => {
+/** Sheet prose as plain text, with dnd5e's inline references rendered as their words. */
+export function plain(
+  html: unknown,
+  cap: number,
+  names: { actor?: string; item?: string } = {},
+): string {
   const s = String(html ?? "")
+    .replace(/\[\[lookup @name\]\]/gi, names.actor ?? "it")
+    .replace(/\[\[lookup @item\.name\]\]/gi, names.item ?? "it")
+    .replace(/\[\[\/item ([^\]]+)\]\]/gi, "$1")
+    .replace(/@\w+\[[^\]]*\]\{([^}]*)\}/g, "$1")
+    .replace(/\[\[[^\]]*\]\]/g, "")
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
+    .replace(/\s+([.,;:])/g, "$1")
     .trim();
   return s.length > cap ? `${s.slice(0, cap - 1)}…` : s;
-};
+}
+
+/**
+ * Activities an automation module added for its own use, or that grant (dis)advantage: whether a
+ * creature has advantage is the system's and the automation modules' ruling, never a choice.
+ */
+export function isHelperActivity(a: {
+  name?: string;
+  midiProperties?: { automationOnly?: boolean };
+}): boolean {
+  return (
+    Boolean(a.midiProperties?.automationOnly) || /\b(dis)?advantage\b/i.test(String(a.name ?? ""))
+  );
+}
 
 /** What anyone can tell by looking at a creature. */
 export function healthState(hp: { value?: number; max?: number } | undefined): string {
@@ -30,12 +54,16 @@ export function healthState(hp: { value?: number; max?: number } | undefined): s
   return value < max ? "hurt" : "unhurt";
 }
 
+/** The creature's dnd5e conditions and statuses (other modules' markers left out), by name. */
 function statusNames(actor: any): string[] {
   const effects = (CONFIG.statusEffects ?? []) as any[];
-  return [...(actor?.statuses ?? [])].map((id: string) => {
-    const s = effects.find((e) => e.id === id);
-    return s ? game.i18n.localize(s.name) : id;
-  });
+  const dnd = { ...(CONFIG.DND5E?.conditionTypes ?? {}), ...(CONFIG.DND5E?.statusEffects ?? {}) };
+  return [...(actor?.statuses ?? [])]
+    .filter((id: string) => id in dnd)
+    .map((id: string) => {
+      const s = effects.find((e) => e.id === id);
+      return s ? game.i18n.localize(s.name) : id;
+    });
 }
 
 /** Whether the sheet still has what this activity spends: uses, item uses, a spell slot. */
@@ -59,7 +87,10 @@ function rangeFt(activity: any): number | null {
   if (activity.type === "attack") {
     const melee = activity.attack?.type?.value === "melee";
     if (melee) return Number(item?.system?.range?.reach) || 5;
-    return Number(activity.range?.value) || Number(item?.system?.range?.value) || null;
+    // An attack activity's prepared range is the weapon's long range; offer its normal range.
+    if (!activity.range?.override && Number(item?.system?.range?.value))
+      return Number(item.system.range.value);
+    return Number(activity.range?.value) || null;
   }
   const units = activity.range?.units;
   if (units === "touch") return 5;
@@ -92,14 +123,16 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
   let multiattack: string | null = null;
   let slippery = false;
   for (const item of actor.items ?? []) {
+    const names = { actor: token.name, item: item.name };
     if (/multiattack/i.test(item.name)) {
-      multiattack = plain(item.system?.description?.value, 300) || item.name;
+      multiattack = plain(item.system?.description?.value, 300, names) || item.name;
       continue;
     }
     const list = item.system?.activities?.contents ?? [...(item.system?.activities ?? [])];
     for (const a of list) {
       const timing = timingOf(a);
-      if (timing === "other" || a.canUse === false || !hasResources(a)) continue;
+      if (timing === "other" || a.canUse === false || isHelperActivity(a) || !hasResources(a))
+        continue;
       // Area effects need a template placed on the map; not offered yet.
       if (a.target?.template?.type) continue;
       const affects = String(a.target?.affects?.type ?? "");
@@ -116,7 +149,7 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
       const label =
         a.name &&
         a.name !== item.name &&
-        !/^(attack|cast|use|save|damage|heal|utility)$/i.test(a.name)
+        !/^(midi )?(attack|cast|use|save|damage|heal|utility|check)$/i.test(a.name)
           ? `${item.name} (${a.name})`
           : item.name;
       const level = item.type === "spell" ? Number(item.system.level) || 0 : null;
@@ -129,16 +162,19 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
         targeted,
         maxTargets: targeted ? Number(a.target?.affects?.count) || 1 : 0,
         aims,
-        note: a.type === "attack" ? "" : plain(item.system?.description?.value, 140),
+        note: a.type === "attack" ? "" : plain(item.system?.description?.value, 140, names),
       });
       activities.set(key, a);
       facts.push({
         kind: a.type,
         rangeFt: range,
         aims,
-        imposes: a.type === "save" || (a.effects?.length ?? 0) > 0,
+        imposes: a.type === "save",
       });
-      if (timing === "bonus" && /disengage|dash/i.test(plain(item.system?.description?.value, 400)))
+      if (
+        timing === "bonus" &&
+        /disengage|dash/i.test(`${a.name} ${plain(item.system?.description?.value, 400)}`)
+      )
         slippery = true;
     }
   }

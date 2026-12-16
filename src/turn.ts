@@ -4,6 +4,7 @@
 
 import { MODULE_ID, log, warn } from "./constants";
 import { describeMenu, fallbackChoice, validateChoice, type Choice, type Use } from "./menu";
+import { NPC_SYSTEM, npcTurnPrompt, parseReply } from "./prompt";
 import { npcModel, npcTurnsOn } from "./settings";
 import { snapshot, type Snapshot } from "./snapshot";
 
@@ -15,17 +16,6 @@ const HANDS_FREE = {
   fastForwardDamage: true,
   targetConfirmation: "none",
 };
-
-const SYSTEM = `You play one creature's turn in a Dungeons & Dragons 5e fight on Foundry VTT. Choose what it does this turn from its options; the game rolls and resolves everything.
-- Use only the options listed, and only on creatures listed. Ranges are in feet; you may move first (up to your speed, or twice it with dash) to get in range.
-- Fight as this creature would: its role says how it tends to fight. Hurt creatures may fall back; mindless ones press on.
-- "say" is an optional short line the creature speaks aloud (a taunt, a threat, an order), or "".
-Reply with one JSON object only:
-{"move": {"toward": "<creature>"} | {"away_from": "<creature>"} | null, "when": "before" | "after",
- "action": {"use": "<option key, multiattack, dash, dodge, hide or none>", "targets": ["<creature>"], "attacks": [{"use": "<key>", "targets": ["<creature>"]}]},
- "bonus": {"use": "<bonus option key>", "targets": ["<creature>"]} | null,
- "say": "...", "reason": "one short sentence"}
-("attacks" only for multiattack; "when" says whether the move comes before or after the action.)`;
 
 const midiReady = (): boolean =>
   Boolean(game.modules.get("midi-qol")?.active && (globalThis as any).MidiQOL?.completeActivityUse);
@@ -66,11 +56,8 @@ export async function takeTurn(
 
 async function decide(snap: Snapshot, api: any, signal: AbortSignal): Promise<Choice> {
   const messages: { role: "system" | "user" | "assistant"; content: string }[] = [
-    { role: "system", content: SYSTEM },
-    {
-      role: "user",
-      content: `${describeMenu(snap.npc)}\n\nHow you fight: ${snap.tactics}\n\nYour turn.`,
-    },
+    { role: "system", content: NPC_SYSTEM },
+    { role: "user", content: npcTurnPrompt(describeMenu(snap.npc), snap.tactics) },
   ];
   let problem = "";
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -89,12 +76,7 @@ async function decide(snap: Snapshot, api: any, signal: AbortSignal): Promise<Ch
     });
     messages.push({ role: "assistant", content: text });
     try {
-      const start = text.indexOf("{");
-      const end = text.lastIndexOf("}");
-      if (start < 0 || end <= start) throw new Error("no JSON object");
-      const raw = JSON.parse(text.slice(start, end + 1));
-      if (raw.when && raw.move) raw.move.when = raw.when;
-      return validateChoice(raw, snap.npc);
+      return validateChoice(parseReply(text), snap.npc);
     } catch (err) {
       problem = (err as Error).message;
     }
