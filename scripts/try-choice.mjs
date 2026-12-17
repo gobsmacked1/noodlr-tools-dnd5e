@@ -23,7 +23,8 @@ for (let i = 0; i < Number(tries); i++) {
   const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: { authorization: "Bearer " + process.env.OPENROUTER_API_KEY, "content-type": "application/json" },
-    body: JSON.stringify({ model, messages, max_tokens: 500, temperature: 0.7, usage: { include: true } }),
+    body: JSON.stringify({ model, messages, max_tokens: 500, temperature: 0.7, usage: { include: true },
+      ...(process.env.REASONING ? { reasoning: JSON.parse(process.env.REASONING) } : {}) }),
   });
   const body = await res.json();
   const text = body.choices?.[0]?.message?.content ?? JSON.stringify(body.error ?? body);

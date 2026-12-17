@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1
+
+- **NPC turns finish in time.** The first live turn spent its whole 30 seconds choosing, so the
+  attack was cut off before it rolled. The model now has at most 12 seconds to choose (a retry
+  only if there is time for it, otherwise the careful default), and it is asked to keep its
+  reasoning short, which brings a choice down to about two seconds. With Noodlr 0.15.1 or later.
+- What each NPC chose and how long it took now appears in the hosted bot's log.
+
 ## 0.1.0
 
 First release. Needs Noodlr 0.15.0, the D&D 5e system 6.1.2, and Midi QoL to do anything.

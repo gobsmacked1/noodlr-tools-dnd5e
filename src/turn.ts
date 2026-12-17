@@ -34,6 +34,7 @@ export async function takeTurn(
   const snap = snapshot(combatant, perceives);
   if (!snap) return false;
 
+  const started = Date.now();
   let choice: Choice;
   let source = "model";
   try {
@@ -47,21 +48,32 @@ export async function takeTurn(
     source = "fallback";
   }
   if (ctx.signal.aborted) return false;
+  const decided = Date.now();
   log(
-    `${snap.npc.name} (${snap.npc.role}, ${source}): ${summarize(choice)}${choice.reason ? ` — ${choice.reason}` : ""}`,
+    `${snap.npc.name} (${snap.npc.role}, ${source} in ${decided - started} ms): ${summarize(choice)}${choice.reason ? ` — ${choice.reason}` : ""}`,
   );
   await carryOut(choice, snap, ctx.signal);
+  log(
+    `${snap.npc.name}: turn played in ${Date.now() - decided} ms${ctx.signal.aborted ? " (cut short)" : ""}`,
+  );
   return true;
 }
+
+/** The longest the model may take to choose, retry included; the rest of the turn is for acting. */
+const DECISION_MS = 12_000;
+/** A retry is only worth starting with at least this much of the decision budget left. */
+const RETRY_MIN_MS = 5_000;
 
 async function decide(snap: Snapshot, api: any, signal: AbortSignal): Promise<Choice> {
   const messages: { role: "system" | "user" | "assistant"; content: string }[] = [
     { role: "system", content: NPC_SYSTEM },
     { role: "user", content: npcTurnPrompt(describeMenu(snap.npc), snap.tactics) },
   ];
+  const until = Date.now() + DECISION_MS;
   let problem = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     if (problem) {
+      if (until - Date.now() < RETRY_MIN_MS) break;
       messages.push({
         role: "user",
         content: `That choice cannot be carried out (${problem}). Choose again, one JSON object.`,
@@ -72,7 +84,9 @@ async function decide(snap: Snapshot, api: any, signal: AbortSignal): Promise<Ch
       messages,
       maxTokens: 500,
       temperature: 0.7,
-      signal,
+      // Low reasoning keeps a choice to a couple of seconds; the default can take most of a turn.
+      reasoning: { effort: "low" },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, until - Date.now()))]),
     });
     messages.push({ role: "assistant", content: text });
     try {

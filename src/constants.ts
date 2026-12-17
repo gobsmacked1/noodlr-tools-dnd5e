@@ -8,7 +8,8 @@ export const SETTINGS = {
 /** Fast and inexpensive: NPC turns call a model far more often than conversation does. */
 export const DEFAULT_NPC_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 
-const PREFIX = "Noodlr Tools |";
+// noodlr's prefix, so the hosted bot's service forwards these lines to its journal.
+const PREFIX = "Noodlr | tools:";
 export const log = (...args: unknown[]) => console.log(PREFIX, ...args);
 export const warn = (...args: unknown[]) =>
   console.warn(
