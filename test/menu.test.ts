@@ -141,6 +141,28 @@ test("the fallback closes in and strikes the nearest enemy, or dodges with nobod
   assert.equal(fallbackChoice({ ...boss, creatures: [] }).action.use, "dodge");
 });
 
+test("with ammunition gone, the creature falls back on what it is proficient with", () => {
+  const club = {
+    key: "a9",
+    uuid: "u9",
+    label: "Club",
+    timing: "action" as const,
+    rangeFt: 5,
+    targeted: true,
+    maxTargets: 1,
+    aims: "enemy" as const,
+    note: "",
+    proficient: false,
+  };
+  const claws = { ...club, key: "a8", label: "Claws", proficient: true };
+  const unarmedOnly: NpcSnap = { ...boss, multiattack: null, activities: [club, claws] };
+  assert.deepEqual(fallbackChoice(unarmedOnly).action, { use: "a8", targets: ["PT Fighter"] });
+  assert.match(describeMenu(unarmedOnly), /a9: Club \(not proficient\)/);
+  const nothing: NpcSnap = { ...boss, multiattack: null, activities: [] };
+  assert.match(describeMenu(nothing), /no attack you can make/);
+  assert.equal(fallbackChoice(nothing).action.use, "dash");
+});
+
 test("the menu text lists actions, bonus actions and standard actions", () => {
   const text = describeMenu(boss);
   assert.match(text, /a1: Scimitar, range 5 ft, targets 1 enemy/);

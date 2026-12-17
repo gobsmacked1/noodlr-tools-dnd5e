@@ -23,6 +23,8 @@ export interface ActivitySnap {
   aims: "enemy" | "ally" | "any";
   /** A short description from the sheet, so the model can judge what it does. */
   note: string;
+  /** False for a weapon the creature is not proficient with (dnd5e's proficiency multiplier 0). */
+  proficient?: boolean;
 }
 
 export interface CreatureSnap {
@@ -168,13 +170,14 @@ export function fallbackChoice(npc: NpcSnap): Choice {
     reason: "fallback",
   };
   if (!nearest) return none;
-  const attack = npc.activities.find(
+  const attacks = npc.activities.filter(
     (a) =>
       a.timing === "action" &&
       a.targeted &&
       a.aims !== "ally" &&
       reachable(a, nearest, npc.speedFt),
   );
+  const attack = attacks.find((a) => a.proficient !== false) ?? attacks[0];
   if (attack) {
     const needsMove = attack.rangeFt !== null && nearest.distanceFt > attack.rangeFt;
     return {
@@ -207,9 +210,14 @@ export function describeMenu(npc: NpcSnap): string {
         const tgt = a.targeted
           ? `, targets ${a.maxTargets || "any number of"} ${a.aims === "any" ? "creature" : a.aims}(s)`
           : "";
-        return `- ${a.key}: ${a.label}${range}${tgt}${a.note ? ` — ${a.note}` : ""}`;
+        const prof = a.proficient === false ? " (not proficient)" : "";
+        return `- ${a.key}: ${a.label}${prof}${range}${tgt}${a.note ? ` — ${a.note}` : ""}`;
       });
-  lines.push("", "Actions (one per turn):", ...list("action"));
+  const actions = list("action");
+  lines.push("", "Actions (one per turn):", ...actions);
+  if (!npc.activities.some((a) => a.timing === "action" && a.targeted && a.aims !== "ally")) {
+    lines.push("- (no attack you can make: nothing in reach to use, or no ammunition)");
+  }
   if (npc.multiattack) lines.push(`- multiattack: ${npc.multiattack}`);
   lines.push(
     "- dash: move up to twice your speed this turn",

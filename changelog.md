@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.2
+
+- **A creature with no arrows no longer tries to shoot.** A bow or crossbow is offered only when
+  the creature has ammunition to load (and Midi QoL is not set to ask the Gamemaster to confirm
+  ammunition). The test goblin had a shortbow but no arrows: Midi refused the shot and waited for
+  a click that never came, so the turn ran out. Out of ammunition, a creature closes in and uses
+  a melee weapon or natural attack instead.
+- **Proficiency counts.** A weapon the creature is not proficient with is marked as such in its
+  options, the model is told to prefer proficient weapons, and the careful default picks a
+  proficient attack first. A creature with no attack it can make at all is told so, and dashes,
+  dodges or hides. (An unarmed strike is used when the sheet has an Unarmed Strike item.)
+
 ## 0.1.1
 
 - **NPC turns finish in time.** The first live turn spent its whole 30 seconds choosing, so the

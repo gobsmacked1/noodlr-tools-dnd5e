@@ -1,6 +1,25 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { healthState, isHelperActivity, plain } from "../src/snapshot";
+import { canFireUnattended, healthState, isHelperActivity, plain } from "../src/snapshot";
+
+test("an ammunition weapon is offered only with ammunition to load and no confirmation asked", () => {
+  const bow = (ammo: { value: string; disabled?: boolean }[]) => ({
+    system: { properties: new Set(["amm", "two"]), ammunitionOptions: ammo },
+  });
+  assert.equal(canFireUnattended(bow([])), false, "no arrows");
+  assert.equal(canFireUnattended(bow([{ value: "a", disabled: true }])), false, "arrows used up");
+  assert.equal(canFireUnattended(bow([{ value: "a" }])), true);
+  assert.equal(
+    canFireUnattended(bow([{ value: "a" }]), { gmConfirmAmmunition: true }),
+    false,
+    "Midi would ask",
+  );
+  assert.equal(
+    canFireUnattended({ system: { properties: new Set(["fin"]) } }),
+    true,
+    "no ammunition needed",
+  );
+});
 
 test("sheet prose reads as words: inline references rendered, markup dropped", () => {
   const html =

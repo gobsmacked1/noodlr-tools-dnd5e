@@ -66,6 +66,22 @@ function statusNames(actor: any): string[] {
     });
 }
 
+/**
+ * Whether an ammunition weapon can be fired with nobody at the keyboard: it needs ammunition to
+ * load (dnd5e's own `ammunitionOptions`), and Midi must not be set to ask the GM to confirm it.
+ */
+export function canFireUnattended(
+  item: any,
+  midiConfig: { gmConfirmAmmunition?: boolean } = {},
+): boolean {
+  const props = item?.system?.properties;
+  const usesAmmo =
+    props instanceof Set ? props.has("amm") : Array.isArray(props) && props.includes("amm");
+  if (!usesAmmo) return true;
+  const loadable = (item.system.ammunitionOptions ?? []).filter((o: any) => !o.disabled);
+  return loadable.length > 0 && !midiConfig.gmConfirmAmmunition;
+}
+
 /** Whether the sheet still has what this activity spends: uses, item uses, a spell slot. */
 export function hasResources(activity: any): boolean {
   const item = activity.item;
@@ -117,6 +133,12 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
   const gridFt = Number(scene.grid?.distance) || 5;
 
   // Activities: usable now, on the action or bonus action, with the resources they spend.
+  let midiConfig: { gmConfirmAmmunition?: boolean } = {};
+  try {
+    midiConfig = game.settings.get("midi-qol", "ConfigSettings") ?? {};
+  } catch {
+    // Midi absent: NPC turns never get this far without it.
+  }
   const activities = new Map<string, any>();
   const snaps: ActivitySnap[] = [];
   const facts: RoleFacts["activities"] = [];
@@ -133,6 +155,7 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
       const timing = timingOf(a);
       if (timing === "other" || a.canUse === false || isHelperActivity(a) || !hasResources(a))
         continue;
+      if (a.type === "attack" && !canFireUnattended(item, midiConfig)) continue;
       // Area effects need a template placed on the map; not offered yet.
       if (a.target?.template?.type) continue;
       const affects = String(a.target?.affects?.type ?? "");
@@ -163,6 +186,7 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
         maxTargets: targeted ? Number(a.target?.affects?.count) || 1 : 0,
         aims,
         note: a.type === "attack" ? "" : plain(item.system?.description?.value, 140, names),
+        proficient: item.type === "weapon" ? item.system?.proficiencyMultiplier !== 0 : undefined,
       });
       activities.set(key, a);
       facts.push({

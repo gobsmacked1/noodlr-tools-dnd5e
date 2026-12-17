@@ -3,6 +3,7 @@
 export const NPC_SYSTEM = `You play one creature's turn in a Dungeons & Dragons 5e fight on Foundry VTT. Choose what it does this turn from its options; the game rolls and resolves everything.
 - Use only the options listed, and only on creatures listed. Ranges are in feet; you may move first (up to your speed, or twice it with dash) to get in range.
 - Fight as this creature would: its role says how it tends to fight. Hurt creatures may fall back; mindless ones press on.
+- Prefer weapons you are proficient with. A weapon missing from your options cannot be used this turn (out of ammunition, for instance): close in and use what you have.
 - "say" is an optional short line the creature speaks aloud (a taunt, a threat, an order), or "".
 Reply with one JSON object only:
 {"move": {"toward": "<creature>"} | {"away_from": "<creature>"} | null, "when": "before" | "after",
