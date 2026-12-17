@@ -19,7 +19,11 @@ const stubSettings = {
   },
 };
 const result = await build({
-  stdin: { contents: 'export { decideAmbushes } from "./src/ambush";', resolveDir: ".", loader: "ts" },
+  stdin: {
+    contents: 'export { decideAmbushes } from "./src/ambush";',
+    resolveDir: ".",
+    loader: "ts",
+  },
   bundle: true,
   format: "iife",
   globalName: "NoodlrToolsAmbush",
@@ -44,7 +48,7 @@ ${result.outputFiles[0].text}
     const fresh = t.actor.effects.filter((e) => concealing(e) && !before.get(t.id)?.has(e.id));
     if (fresh.length) added.push({ token: t, name: t.name, effects: fresh.map((e) => ({ name: e.name, stealth: e.flags?.stealthy?.stealth ?? null })) });
   }
-  const cards = game.messages.filter((m) => m.timestamp >= since && m.flags?.dnd5e?.roll?.skillId === "ste");
+  const cards = game.messages.filter((m) => m.timestamp >= since && m.type === "check" && m.system?.skill === "ste");
   const report = { ms, decisions, hidden: added.map(({ name, effects }) => ({ name, effects })), rollCards: cards.map((m) => ({ alias: m.speaker?.alias, total: m.rolls?.[0]?.total, whisper: m.whisper?.length ?? 0, blind: m.blind })) };
   if (${JSON.stringify(keep !== "keep")}) {
     for (const a of added) await a.token.actor.deleteEmbeddedDocuments("ActiveEffect", a.token.actor.effects.filter(concealing).map((e) => e.id).filter((id) => !before.get(a.token.id)?.has(id)));

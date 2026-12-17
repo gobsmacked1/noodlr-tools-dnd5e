@@ -17,6 +17,8 @@ Reply with one JSON object only: {"hide": true or false, "reason": "one short se
 
 export interface AmbushFacts {
   playerOwned: boolean;
+  /** An Item Piles container (a chest, a pile of loot), not a creature. */
+  container: boolean;
   hiddenToken: boolean;
   alreadyHidden: boolean;
   defeated: boolean;
@@ -28,6 +30,7 @@ export interface AmbushFacts {
 /** Why this creature cannot try to hide now, or null when it may choose. */
 export function cannotHide(f: AmbushFacts): string | null {
   if (f.playerOwned) return "a player's character";
+  if (f.container) return "a container";
   if (f.hiddenToken) return "hidden by the Gamemaster";
   if (f.alreadyHidden) return "already hidden";
   if (f.defeated) return "defeated";
@@ -103,6 +106,7 @@ export async function decideAmbushes(scene: any = canvas.scene): Promise<Record<
     const hp = actor.system?.attributes?.hp;
     const why = cannotHide({
       playerOwned: Boolean(actor.hasPlayerOwner),
+      container: Boolean(actor.flags?.["item-piles"]?.data?.enabled),
       hiddenToken: Boolean(t.hidden),
       alreadyHidden: CONCEALED.some((s) => actor.statuses?.has?.(s)),
       defeated: actor.statuses?.has?.("dead") || (Number(hp?.max) > 0 && Number(hp?.value) <= 0),

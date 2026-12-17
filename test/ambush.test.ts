@@ -5,6 +5,7 @@ import { loreParagraph, notesNaming } from "../src/lore";
 
 const free: AmbushFacts = {
   playerOwned: false,
+  container: false,
   hiddenToken: false,
   alreadyHidden: false,
   defeated: false,
@@ -18,6 +19,7 @@ test("an unwatched, visible NPC may choose; anything else is refused with the re
   assert.equal(cannotHide({ ...free, alreadyHidden: true }), "already hidden");
   assert.equal(cannotHide({ ...free, playerOwned: true }), "a player's character");
   assert.equal(cannotHide({ ...free, defeated: true }), "defeated");
+  assert.equal(cannotHide({ ...free, container: true }), "a container");
   assert.equal(cannotHide({ ...free, hiddenToken: true }), "hidden by the Gamemaster");
   assert.equal(cannotHide({ ...free, hasStealth: false }), "no Stealth skill");
 });
