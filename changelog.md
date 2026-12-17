@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- **NPCs also decide whether to hide when the world starts,** for the scene that is active then, not
+  only when a Gamemaster activates a scene. It happens once per launch: a browser reload, or the
+  hosted bot reconnecting, does not make them decide again.
+
 ## 0.2.0
 
 - **NPCs may lie in wait.** When a scene becomes the active one, each non-player character that no

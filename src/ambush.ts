@@ -6,7 +6,7 @@
 
 import { log, warn } from "./constants";
 import { forgetLore, loreParagraph, loreWithin } from "./lore";
-import { ambushOn, npcModel } from "./settings";
+import { ambushOn, launchPassDone, markLaunchPass, npcModel } from "./settings";
 import { snapshot } from "./snapshot";
 
 export const AMBUSH_SYSTEM = `You decide, for one creature in a Dungeons & Dragons 5e game, whether it hides now and waits unseen. Nobody is fighting yet and nobody can see it at the moment.
@@ -62,7 +62,11 @@ const DECISION_MS = 15_000;
 
 let pendingScene: string | null = null;
 
-/** Run the pass once on the primary Gamemaster each time a scene becomes the active one. */
+/**
+ * Run the pass on the primary Gamemaster each time a scene becomes the active one, and once per world
+ * launch for the scene that is active then (a browser reload or the hosted bot's reconnect within the
+ * same launch does not count: Foundry stamps `world.lastPlayed` only when the world launches).
+ */
 export function watchSceneActivation(): void {
   Hooks.on("updateScene", (scene: any, changes: any) => {
     if (changes?.active !== true) return;
@@ -71,13 +75,21 @@ export function watchSceneActivation(): void {
     if (canvas.ready && canvas.scene?.id === scene.id) setTimeout(() => void maybeRun(), 1_000);
   });
   Hooks.on("canvasReady", () => void maybeRun());
+  // The first canvas is usually drawn before "ready", when this module starts listening.
+  if (canvas.ready) setTimeout(() => void maybeRun(), 1_000);
 }
 
 async function maybeRun(): Promise<void> {
   const scene = canvas.scene;
-  if (!pendingScene || scene?.id !== pendingScene) return;
-  pendingScene = null;
-  if (!game.users?.activeGM?.isSelf || !ambushOn()) return;
+  if (!scene || !game.users?.activeGM?.isSelf || !ambushOn()) return;
+  const launch = String(game.world?.lastPlayed ?? "");
+  const activated = pendingScene === scene.id;
+  const launched = Boolean(scene.active && launch && launchPassDone() !== launch);
+  if (!activated && !launched) return;
+  if (activated) pendingScene = null;
+  // Marked before the pass, so a reload halfway through does not start a second one.
+  if (scene.active && launch) await markLaunchPass(launch);
+  log(`ambush: ${activated ? "scene activated" : "world launched"} (${scene.name})`);
   await decideAmbushes(scene);
 }
 

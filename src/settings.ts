@@ -25,9 +25,23 @@ export function registerSettings(): void {
     type: Boolean,
     default: true,
   });
+  game.settings.register(MODULE_ID, SETTINGS.ambushLaunch, {
+    scope: "world",
+    config: false,
+    type: String,
+    default: "",
+  });
 }
 
 export const ambushOn = (): boolean => Boolean(game.settings.get(MODULE_ID, SETTINGS.npcAmbush));
+
+/** The world launch (its `lastPlayed` stamp) whose ambush pass has already run. */
+export const launchPassDone = (): string =>
+  String(game.settings.get(MODULE_ID, SETTINGS.ambushLaunch) ?? "");
+
+export async function markLaunchPass(launch: string): Promise<void> {
+  await game.settings.set(MODULE_ID, SETTINGS.ambushLaunch, launch);
+}
 
 export const npcTurnsOn = (): boolean => Boolean(game.settings.get(MODULE_ID, SETTINGS.npcTurns));
 

@@ -4,6 +4,7 @@ export const SETTINGS = {
   npcTurns: "npcTurns",
   npcModel: "npcModel",
   npcAmbush: "npcAmbush",
+  ambushLaunch: "ambushLaunch",
 } as const;
 
 /** Fast and inexpensive: NPC turns call a model far more often than conversation does. */
