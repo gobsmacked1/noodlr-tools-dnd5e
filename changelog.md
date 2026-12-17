@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0
+
+- **NPCs may lie in wait.** When a scene becomes the active one, each non-player character that no
+  player character can see decides for itself whether to hide. Hostile creatures tend to set an
+  ambush; friendly and neutral ones tend to stay in view. A creature that hides makes a real
+  Stealth roll, shown only to Gamemasters, and Stealthy (if active) hides it with that result;
+  without Stealthy it gets the system's Hiding status. Setting: "NPCs may hide when a scene is
+  activated" (on by default). To undo, remove the creature's Hiding status.
+- **NPCs act in character.** With Noodlr 0.17.0 or later, each NPC reads what your notes in
+  Noodlr's NPC memory say about it (personality, goals, loyalties) once per fight, and uses them for
+  its turns and its decision to hide. Only notes that name the creature are used, never rules
+  text, and it is told never to say their secrets aloud.
+
 ## 0.1.3
 
 - **Bows work again for creatures with a free hand, and never stall a turn.** A two-handed weapon

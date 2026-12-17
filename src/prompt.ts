@@ -12,9 +12,9 @@ Reply with one JSON object only:
  "say": "...", "reason": "one short sentence"}
 ("attacks" only for multiattack; "when" says whether the move comes before or after the action.)`;
 
-/** The user turn: the menu, how this creature fights, and the cue. */
-export function npcTurnPrompt(menu: string, tactics: string): string {
-  return `${menu}\n\nHow you fight: ${tactics}\n\nYour turn.`;
+/** The user turn: the menu, how this creature fights, what the GM's notes say of it, and the cue. */
+export function npcTurnPrompt(menu: string, tactics: string, lore = ""): string {
+  return `${menu}\n\nHow you fight: ${tactics}${lore ? `\n\n${lore}` : ""}\n\nYour turn.`;
 }
 
 /** A parsed reply: the first JSON object in the text, with a top-level "when" folded into the move. */

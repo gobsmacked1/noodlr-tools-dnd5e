@@ -3,6 +3,7 @@ export const MODULE_ID = "noodlr-tools-dnd5e";
 export const SETTINGS = {
   npcTurns: "npcTurns",
   npcModel: "npcModel",
+  npcAmbush: "npcAmbush",
 } as const;
 
 /** Fast and inexpensive: NPC turns call a model far more often than conversation does. */

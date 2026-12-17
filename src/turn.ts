@@ -3,6 +3,7 @@
 // dnd5e roll and resolve everything; this module only picks what to try.
 
 import { MODULE_ID, log, warn } from "./constants";
+import { loreFor, loreParagraph, loreWithin } from "./lore";
 import { describeMenu, fallbackChoice, validateChoice, type Choice, type Use } from "./menu";
 import { NPC_SYSTEM, npcTurnPrompt, parseReply } from "./prompt";
 import { npcModel, npcTurnsOn } from "./settings";
@@ -23,7 +24,7 @@ const midiReady = (): boolean =>
 const DODGE_FLAG = "dodgingSince";
 
 export async function takeTurn(
-  _combat: any,
+  combat: any,
   combatant: any,
   ctx: { signal: AbortSignal },
 ): Promise<boolean> {
@@ -35,10 +36,15 @@ export async function takeTurn(
   if (!snap) return false;
 
   const started = Date.now();
+  const scope = `combat:${combat?.id}`;
+  // The first NPC turn fetches every NPC's notes at once; later turns find theirs ready.
+  for (const c of combat?.combatants ?? [])
+    if (c.token && !c.actor?.hasPlayerOwner) void loreFor(c.token, scope);
+  const lore = loreParagraph(await loreWithin(combatant.token, scope));
   let choice: Choice;
   let source = "model";
   try {
-    choice = await decide(snap, api, ctx.signal);
+    choice = await decide(snap, lore, api, ctx.signal);
   } catch (err) {
     if (ctx.signal.aborted) return false;
     warn(
@@ -64,10 +70,15 @@ const DECISION_MS = 12_000;
 /** A retry is only worth starting with at least this much of the decision budget left. */
 const RETRY_MIN_MS = 5_000;
 
-async function decide(snap: Snapshot, api: any, signal: AbortSignal): Promise<Choice> {
+async function decide(
+  snap: Snapshot,
+  lore: string,
+  api: any,
+  signal: AbortSignal,
+): Promise<Choice> {
   const messages: { role: "system" | "user" | "assistant"; content: string }[] = [
     { role: "system", content: NPC_SYSTEM },
-    { role: "user", content: npcTurnPrompt(describeMenu(snap.npc), snap.tactics) },
+    { role: "user", content: npcTurnPrompt(describeMenu(snap.npc), snap.tactics, lore) },
   ];
   const until = Date.now() + DECISION_MS;
   let problem = "";

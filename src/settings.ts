@@ -17,7 +17,17 @@ export function registerSettings(): void {
     type: String,
     default: DEFAULT_NPC_MODEL,
   });
+  game.settings.register(MODULE_ID, SETTINGS.npcAmbush, {
+    name: "NOODLR_TOOLS.Settings.NpcAmbush.Name",
+    hint: "NOODLR_TOOLS.Settings.NpcAmbush.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+  });
 }
+
+export const ambushOn = (): boolean => Boolean(game.settings.get(MODULE_ID, SETTINGS.npcAmbush));
 
 export const npcTurnsOn = (): boolean => Boolean(game.settings.get(MODULE_ID, SETTINGS.npcTurns));
 
