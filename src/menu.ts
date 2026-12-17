@@ -15,6 +15,8 @@ export interface ActivitySnap {
   timing: Timing;
   /** Feet; null when the activity has no reach to speak of (self, touch-less utilities). */
   rangeFt: number | null;
+  /** A melee attack or touch: it needs a clear walk up to the target. */
+  melee?: boolean;
   /** Needs a creature to target (attacks, single-target spells and heals). */
   targeted: boolean;
   /** How many creatures one use may target (an area or self has 0). */
@@ -32,6 +34,8 @@ export interface CreatureSnap {
   uuid: string;
   side: "enemy" | "ally";
   distanceFt: number;
+  /** A straight walk to it is clear of walls (false: seen through a window or invisible wall). */
+  walkable?: boolean;
   /** "unhurt", "hurt", "badly hurt", "down": what a creature can tell by looking. */
   state: string;
   conditions: string[];
@@ -75,6 +79,7 @@ export const MAX_MULTIATTACK = 4;
 /** Within reach this turn: already in range, or in range after a move of up to `speedFt`. */
 export function reachable(a: ActivitySnap, c: CreatureSnap, speedFt: number): boolean {
   if (a.rangeFt === null) return false;
+  if (a.melee && c.walkable === false) return false;
   return c.distanceFt <= a.rangeFt + speedFt;
 }
 
@@ -198,7 +203,7 @@ export function describeMenu(npc: NpcSnap): string {
   lines.push("", "Creatures you can see (distance now):");
   for (const c of npc.creatures) {
     lines.push(
-      `- ${c.name} — ${c.side}, ${c.distanceFt} ft, ${c.state}${c.conditions.length ? `, ${c.conditions.join(", ")}` : ""}`,
+      `- ${c.name} — ${c.side}, ${c.distanceFt} ft, ${c.state}${c.conditions.length ? `, ${c.conditions.join(", ")}` : ""}${c.walkable === false ? " (beyond a wall or window: no way to walk up to it)" : ""}`,
     );
   }
   if (!npc.creatures.length) lines.push("- none");

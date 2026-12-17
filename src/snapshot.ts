@@ -82,6 +82,22 @@ export function canFireUnattended(
   return loadable.length > 0 && !midiConfig.gmConfirmAmmunition;
 }
 
+/**
+ * Midi refuses a two-handed attack while a shield is equipped (its "check two-handed" setting): a
+ * weapon whose default attack mode is two-handed is not an option then.
+ */
+export function blockedByShield(
+  item: any,
+  actor: any,
+  midiConfig: { checkTwoHanded?: boolean } = {},
+): boolean {
+  if (!midiConfig.checkTwoHanded) return false;
+  const mode = item?.system?.attackModes?.[0]?.value;
+  return (
+    ["twoHanded", "offhand"].includes(mode) && Number(actor?.system?.attributes?.ac?.shield) > 0
+  );
+}
+
 /** Whether the sheet still has what this activity spends: uses, item uses, a spell slot. */
 export function hasResources(activity: any): boolean {
   const item = activity.item;
@@ -133,7 +149,7 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
   const gridFt = Number(scene.grid?.distance) || 5;
 
   // Activities: usable now, on the action or bonus action, with the resources they spend.
-  let midiConfig: { gmConfirmAmmunition?: boolean } = {};
+  let midiConfig: { gmConfirmAmmunition?: boolean; checkTwoHanded?: boolean } = {};
   try {
     midiConfig = game.settings.get("midi-qol", "ConfigSettings") ?? {};
   } catch {
@@ -156,6 +172,7 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
       if (timing === "other" || a.canUse === false || isHelperActivity(a) || !hasResources(a))
         continue;
       if (a.type === "attack" && !canFireUnattended(item, midiConfig)) continue;
+      if (a.type === "attack" && blockedByShield(item, actor, midiConfig)) continue;
       // Area effects need a template placed on the map; not offered yet.
       if (a.target?.template?.type) continue;
       const affects = String(a.target?.affects?.type ?? "");
@@ -182,6 +199,8 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
         label: level === null ? label : `${label} [${level ? `level ${level} spell` : "cantrip"}]`,
         timing,
         rangeFt: range,
+        melee:
+          (a.type === "attack" && a.attack?.type?.value === "melee") || a.range?.units === "touch",
         targeted,
         maxTargets: targeted ? Number(a.target?.affects?.count) || 1 : 0,
         aims,
@@ -224,7 +243,13 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
         gridFt,
         Math.round(centreFt - ((size(token) + size(t.document)) / 2 - 1) * gridFt),
       );
-      return { t, side, ft };
+      // A window or invisible wall lets it see a creature it cannot walk up to (no pathfinding:
+      // a scripted walk is a straight line).
+      const walkable = !CONFIG.Canvas?.polygonBackends?.move?.testCollision?.(center, t.center, {
+        type: "move",
+        mode: "any",
+      });
+      return { t, side, ft, walkable };
     })
     .filter((r: any) => r.side)
     .sort((a: any, b: any) => a.ft - b.ft);
@@ -241,6 +266,7 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
       uuid: r.t.document.uuid,
       side: r.side,
       distanceFt: r.ft,
+      walkable: r.walkable,
       state: healthState(r.t.actor.system?.attributes?.hp),
       conditions: statusNames(r.t.actor),
     };

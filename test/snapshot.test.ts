@@ -1,6 +1,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canFireUnattended, healthState, isHelperActivity, plain } from "../src/snapshot";
+import {
+  blockedByShield,
+  canFireUnattended,
+  healthState,
+  isHelperActivity,
+  plain,
+} from "../src/snapshot";
+
+test("a two-handed weapon is not an option while a shield is equipped (when Midi enforces it)", () => {
+  const bow = { system: { attackModes: [{ value: "twoHanded" }] } };
+  const versatile = { system: { attackModes: [{ value: "oneHanded" }, { value: "twoHanded" }] } };
+  const shielded = { system: { attributes: { ac: { shield: 2 } } } };
+  const bare = { system: { attributes: { ac: { shield: 0 } } } };
+  assert.equal(blockedByShield(bow, shielded, { checkTwoHanded: true }), true);
+  assert.equal(blockedByShield(bow, bare, { checkTwoHanded: true }), false);
+  assert.equal(blockedByShield(versatile, shielded, { checkTwoHanded: true }), false);
+  assert.equal(blockedByShield(bow, shielded, { checkTwoHanded: false }), false);
+});
 
 test("an ammunition weapon is offered only with ammunition to load and no confirmation asked", () => {
   const bow = (ammo: { value: string; disabled?: boolean }[]) => ({

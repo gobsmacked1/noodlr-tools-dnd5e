@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3
+
+- **Bows work again for creatures with a free hand, and never stall a turn.** A two-handed weapon
+  is not offered while the creature has a shield equipped (Midi QoL refuses that attack when its
+  two-handed check is on); the goblin boss with a shield now uses its scimitar. And whatever Midi
+  refuses, a single attack can no longer hold up the whole turn: after 12 seconds the turn moves on.
+- **No swinging through windows.** A creature seen through a window or an invisible wall is marked
+  as out of walking reach: it can still be shot at, but not attacked in melee.
+
 ## 0.1.2
 
 - **A creature with no arrows no longer tries to shoot.** A bow or crossbow is offered only when

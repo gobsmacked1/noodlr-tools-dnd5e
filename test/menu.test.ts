@@ -95,6 +95,23 @@ test("out of reach, wrong side, wrong timing and unknown options are refused wit
   );
 });
 
+test("a creature seen through a window can be shot but not reached in melee", () => {
+  const behind: NpcSnap = {
+    ...boss,
+    activities: boss.activities.map((a) => (a.key === "a1" ? { ...a, melee: true } : a)),
+    creatures: [{ ...boss.creatures[0], walkable: false }],
+  };
+  assert.throws(
+    () => validateChoice({ action: { use: "a1", targets: ["PT Fighter"] } }, behind),
+    /out of reach/,
+  );
+  assert.equal(
+    validateChoice({ action: { use: "a2", targets: ["PT Fighter"] } }, behind).action.use,
+    "a2",
+  );
+  assert.match(describeMenu(behind), /PT Fighter — enemy, 25 ft, unhurt \(beyond a wall or window/);
+});
+
 test("dash doubles the reach of a move", () => {
   assert.throws(
     () => validateChoice({ action: { use: "a1", targets: ["PT Wizard"] } }, boss),

@@ -149,13 +149,28 @@ async function act(u: Use, snap: Snapshot): Promise<void> {
   const activity = snap.activities.get(u.use);
   if (!activity) return;
   const targetUuids = (u.targets ?? []).map((n) => snap.creatures.get(n)?.uuid).filter(Boolean);
-  await (globalThis as any).MidiQOL.completeActivityUse(
-    activity,
-    { midiOptions: { targetUuids, ignoreUserTargets: true, workflowOptions: { ...HANDS_FREE } } },
-    { configure: false },
-    {},
-  );
+  // Midi can refuse a use without ever finishing its workflow (a rule it enforces, a dialog
+  // nobody answers): never let one use hold the turn.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), USE_LIMIT_MS)));
+  const done = await Promise.race([
+    (globalThis as any).MidiQOL.completeActivityUse(
+      activity,
+      { midiOptions: { targetUuids, ignoreUserTargets: true, workflowOptions: { ...HANDS_FREE } } },
+      { configure: false },
+      {},
+    ),
+    late,
+  ]).finally(() => clearTimeout(timer));
+  if (done === "late") {
+    warn(
+      `${snap.npc.name}: ${activity.item?.name ?? u.use} did not finish in ${USE_LIMIT_MS / 1000} s; moving on`,
+    );
+  }
 }
+
+/** The longest one Midi use may take before the turn carries on without it. */
+const USE_LIMIT_MS = 12_000;
 
 /** Walk toward a creature until in reach (or as far as speed allows), or straight away from it. */
 async function move(
