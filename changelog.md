@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0
+
+- **Players can intimidate, persuade or deceive enemies in a fight.** On their own turn, a character
+  trained in Intimidation (with Strength or Charisma), Persuasion (Intelligence or Charisma) or
+  Deception (Wisdom or Charisma) can ask Polly to try it on an enemy they can see. The character
+  makes a real skill roll against the creature's passive Insight:
+  - Intimidation that succeeds frightens it into fleeing (it turns Neutral); one that fails by 5 or
+    more enrages it, and it goes for that character.
+  - Persuasion or Deception that succeeds talks it out of the fight (Neutral, it leaves); one that
+    succeeds by 10 or more (5 if the creature is badly hurt) wins it over to the party's side.
+  - Creatures without a language, or too dim to follow talk, cannot be persuaded or deceived (they can
+    still be frightened); mindless constructs, undead and the like ignore all three.
+  - Every outcome is in Noodlr's action ledger with an Undo button (needs Noodlr 0.18.1).
+- A creature's fight marks (fleeing, enraged, won over, surrendered, merciful) end with the fight; it
+  keeps the disposition the fight left it with.
+- When Midi QoL refuses an NPC's attack, the bot's log now says why (Midi's own message).
+
 ## 0.3.2
 
 - **Mercy is offered only once the party has really stopped fighting.** With Midi QoL, a character's

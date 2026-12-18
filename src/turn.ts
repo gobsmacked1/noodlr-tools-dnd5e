@@ -98,9 +98,12 @@ export async function takeTurn(
       snap.tier.insightPcs,
     ),
   ]);
+  const rage = flags.enragedBy ? combatant.token.parent?.tokens?.get(flags.enragedBy)?.name : null;
   const context = {
     lore: loreParagraph(notes),
-    mind: `How you think (${snap.tier.label} mind): ${snap.tier.mind}`,
+    mind:
+      `How you think (${snap.tier.label} mind): ${snap.tier.mind}` +
+      (rage ? `\nYou are enraged at ${rage}: go for ${rage} above all else.` : ""),
     knowledge: knowledgeParagraph(known),
   };
   let choice: Choice;
@@ -247,6 +250,9 @@ async function act(u: Use, snap: Snapshot): Promise<void> {
   // nobody answers): never let one use hold the turn.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), USE_LIMIT_MS)));
+  // Midi ends a use it will not allow (total cover, an unseen target, out of range) with no workflow
+  // and only a notification on the bot's screen: catch what it says, for the log.
+  const said = catchNotifications();
   const done = await Promise.race([
     (globalThis as any).MidiQOL.completeActivityUse(
       activity,
@@ -255,18 +261,43 @@ async function act(u: Use, snap: Snapshot): Promise<void> {
       {},
     ),
     late,
-  ]).finally(() => clearTimeout(timer));
+  ]).finally(() => {
+    clearTimeout(timer);
+    said.stop();
+  });
+  const why = said.messages.length ? `: ${said.messages.slice(0, 2).join(" | ")}` : "";
   if (done === "late") {
     warn(
-      `${snap.npc.name}: ${activity.item?.name ?? u.use} did not finish in ${USE_LIMIT_MS / 1000} s; moving on`,
+      `${snap.npc.name}: ${activity.item?.name ?? u.use} did not finish in ${USE_LIMIT_MS / 1000} s; moving on${why}`,
     );
   } else if (!done) {
-    // Midi ends a use it will not allow (total cover, an unseen target, out of range) with no
-    // workflow and only a notification on the bot's screen.
     warn(
-      `${snap.npc.name}: Midi QoL refused ${activity.item?.name ?? u.use} (no workflow started)`,
+      `${snap.npc.name}: Midi QoL refused ${activity.item?.name ?? u.use} on ${(u.targets ?? []).join(", ") || "no target"} (no workflow started)${why}`,
     );
   }
+}
+
+/** Warnings and errors shown on this screen until `stop()`, as plain text. */
+function catchNotifications(): { messages: string[]; stop: () => void } {
+  const n = (globalThis as any).ui?.notifications;
+  const messages: string[] = [];
+  if (!n) return { messages, stop: () => undefined };
+  const orig = { warn: n.warn, error: n.error };
+  const wrap =
+    (f: (...a: unknown[]) => unknown) =>
+    (msg: unknown, ...rest: unknown[]) => {
+      messages.push(String((msg as any)?.message ?? msg).slice(0, 160));
+      return f.call(n, msg, ...rest);
+    };
+  n.warn = wrap(orig.warn);
+  n.error = wrap(orig.error);
+  return {
+    messages,
+    stop: () => {
+      n.warn = orig.warn;
+      n.error = orig.error;
+    },
+  };
 }
 
 /**
