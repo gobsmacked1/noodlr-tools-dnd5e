@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3
+
+- **Attacks are no longer cut off while Midi QoL waits for reactions.** Each attack or spell may now
+  take up to 40 seconds (it was 12), within Noodlr 0.17.9's 120-second turn: Midi waits for every
+  reaction prompt (6 seconds each on a table with reactions on), and a Scimitar strike against a
+  cleric with several reactions used to be abandoned halfway.
+
 ## 0.2.2
 
 - **No more shooting at walls.** A creature that Midi QoL rates as behind total cover (with your cover

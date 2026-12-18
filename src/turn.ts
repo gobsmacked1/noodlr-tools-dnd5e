@@ -186,8 +186,11 @@ async function act(u: Use, snap: Snapshot): Promise<void> {
   }
 }
 
-/** The longest one Midi use may take before the turn carries on without it. */
-const USE_LIMIT_MS = 12_000;
+/**
+ * The longest one Midi use may take before the turn carries on without it: room for its reaction
+ * prompts (6 s each on this world), within noodlr's 120 s turn.
+ */
+const USE_LIMIT_MS = 40_000;
 
 /** Walk toward a creature until in reach (or as far as speed allows), or straight away from it. */
 async function move(
