@@ -2,12 +2,34 @@
 // cannot answer), act (movement through the token's own walk, actions through Midi QoL). Midi and
 // dnd5e roll and resolve everything; this module only picks what to try.
 
+import { partyStoodDown } from "./aggression";
 import { MODULE_ID, log, warn } from "./constants";
+import { knowledgeFor, knowledgeParagraph, knowledgeWithin } from "./knowledge";
 import { loreFor, loreParagraph, loreWithin } from "./lore";
 import { describeMenu, fallbackChoice, validateChoice, type Choice, type Use } from "./menu";
+import { runOutcome } from "./outcomes";
 import { NPC_SYSTEM, npcTurnPrompt, parseReply } from "./prompt";
-import { npcModel, npcTurnsOn } from "./settings";
-import { snapshot, type Snapshot } from "./snapshot";
+import { moraleOn, npcModel, npcTurnsOn } from "./settings";
+import { natureOf, snapshot, type Snapshot } from "./snapshot";
+import { tierInfo } from "./tiers";
+
+/** Conditions that keep a creature from running anywhere. */
+const HELD = [
+  "restrained",
+  "grappled",
+  "paralyzed",
+  "stunned",
+  "unconscious",
+  "incapacitated",
+  "petrified",
+];
+
+/** What a creature carries and knows, by name: its rules lookups start from these. */
+function sheetNames(actor: any): string[] {
+  return [...(actor?.items ?? [])]
+    .filter((i: any) => ["weapon", "spell", "feat", "consumable"].includes(i.type))
+    .map((i: any) => String(i.name));
+}
 
 /** Per-use Midi options so an NPC's attack runs to the end with nobody at the keyboard. */
 const HANDS_FREE = {
@@ -31,20 +53,60 @@ export async function takeTurn(
   if (!npcTurnsOn() || !midiReady()) return false;
   const api = game.modules.get("noodlr")?.api;
   const perceives = (a: any, b: any) => Boolean(api?.perception?.detects?.(a, b));
+  const flags = combatant.token?.flags?.[MODULE_ID] ?? {};
+  // Out of the fight: it surrendered or spared its foes, or it is running for the edge.
+  if (flags.surrendered || flags.merciful) {
+    log(`${combatant.name}: stands down`);
+    return true;
+  }
+  if (flags.fleeing) {
+    await fleeTurn(combatant.token, ctx.signal);
+    return true;
+  }
   await endOwnDodge(combatant.actor);
-  const snap = snapshot(combatant, perceives);
+  const yields = moraleOn() && Boolean(api?.verbs?.run);
+  const snap = snapshot(combatant, perceives, { partyStoodDown: partyStoodDown(combat), yields });
   if (!snap) return false;
 
   const started = Date.now();
   const scope = `combat:${combat?.id}`;
-  // The first NPC turn fetches every NPC's notes at once; later turns find theirs ready.
-  for (const c of combat?.combatants ?? [])
-    if (c.token && !c.actor?.hasPlayerOwner) void loreFor(c.token, scope);
-  const lore = loreParagraph(await loreWithin(combatant.token, scope));
+  // The first NPC turn fetches every NPC's notes and rules knowledge at once; later turns find
+  // theirs ready.
+  const foes = (combat?.combatants ?? [])
+    .filter((c: any) => c.actor?.hasPlayerOwner && c.token)
+    .map((c: any) => c.token);
+  const learn = (c: any) =>
+    knowledgeFor(
+      c.token,
+      scope,
+      sheetNames(c.actor),
+      foes,
+      tierInfo(natureOf(c.actor).tier).insightPcs,
+    );
+  for (const c of combat?.combatants ?? []) {
+    if (!c.token || c.actor?.hasPlayerOwner) continue;
+    void loreFor(c.token, scope);
+    void learn(c);
+  }
+  const [notes, known] = await Promise.all([
+    loreWithin(combatant.token, scope),
+    knowledgeWithin(
+      combatant.token,
+      scope,
+      sheetNames(combatant.actor),
+      foes,
+      snap.tier.insightPcs,
+    ),
+  ]);
+  const context = {
+    lore: loreParagraph(notes),
+    mind: `How you think (${snap.tier.label} mind): ${snap.tier.mind}`,
+    knowledge: knowledgeParagraph(known),
+  };
   let choice: Choice;
   let source = "model";
   try {
-    choice = await decide(snap, lore, api, ctx.signal);
+    choice = await decide(snap, context, api, ctx.signal);
   } catch (err) {
     if (ctx.signal.aborted) return false;
     warn(
@@ -72,13 +134,19 @@ const RETRY_MIN_MS = 5_000;
 
 async function decide(
   snap: Snapshot,
-  lore: string,
+  context: { lore: string; mind: string; knowledge: string },
   api: any,
   signal: AbortSignal,
 ): Promise<Choice> {
   const messages: { role: "system" | "user" | "assistant"; content: string }[] = [
     { role: "system", content: NPC_SYSTEM },
-    { role: "user", content: npcTurnPrompt(describeMenu(snap.npc), snap.tactics, lore) },
+    {
+      role: "user",
+      content: npcTurnPrompt(describeMenu(snap.npc), snap.tactics, context.lore, {
+        mind: context.mind,
+        knowledge: context.knowledge,
+      }),
+    },
   ];
   const until = Date.now() + DECISION_MS;
   let problem = "";
@@ -133,6 +201,19 @@ async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): Promise
     }
   };
   if (c.say) await step("speaking", () => say(snap, c.say));
+  // A way out of the fight replaces the whole turn: ledgered through noodlr, then (fleeing) a run.
+  if (c.action.use === "flee") {
+    await step("fleeing", async () => {
+      if (await runOutcome("npc_flee_start", snap.token)) await fleeTurn(snap.token, signal);
+    });
+    return;
+  }
+  if (c.action.use === "surrender" || c.action.use === "mercy") {
+    await step(c.action.use, () =>
+      runOutcome(c.action.use === "surrender" ? "npc_surrender" : "npc_mercy", snap.token),
+    );
+    return;
+  }
   if (c.move?.when === "before")
     await step("moving", () => move(snap, c.move!, speed, reachFor(c.action)));
   await step("its action", () => act(c.action, snap));
@@ -228,6 +309,66 @@ async function move(
     doc.move({ x: dest.x, y: dest.y }),
     new Promise((r) => setTimeout(r, 10_000)),
   ]);
+}
+
+/**
+ * A fleeing creature's turn: a dash toward the nearest edge of the scene it can walk straight to (no
+ * attack), and if it ends within a square of the edge, it escapes (npc_flee_escape). A creature that
+ * is held stays where it is.
+ */
+async function fleeTurn(doc: any, signal: AbortSignal): Promise<void> {
+  const actor = doc.actor;
+  if (HELD.some((s) => actor?.statuses?.has?.(s))) {
+    log(`${doc.name}: tries to flee but cannot move`);
+    return;
+  }
+  const scene = doc.parent;
+  const g = Number(scene.grid?.size) || 100;
+  const gridFt = Number(scene.grid?.distance) || 5;
+  const rect = scene.dimensions?.sceneRect ?? {
+    x: 0,
+    y: 0,
+    width: scene.width,
+    height: scene.height,
+  };
+  const center = (x: number, y: number) => ({
+    x: x + (doc.width * g) / 2,
+    y: y + (doc.height * g) / 2,
+  });
+  const from = center(doc._source.x, doc._source.y);
+  const edgeGap = (p: { x: number; y: number }) =>
+    Math.min(p.x - rect.x, rect.x + rect.width - p.x, p.y - rect.y, rect.y + rect.height - p.y);
+  const candidates = [
+    { x: rect.x + g / 2, y: from.y },
+    { x: rect.x + rect.width - g / 2, y: from.y },
+    { x: from.x, y: rect.y + g / 2 },
+    { x: from.x, y: rect.y + rect.height - g / 2 },
+  ].sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y));
+  const blocked = (p: { x: number; y: number }) =>
+    Boolean(
+      CONFIG.Canvas?.polygonBackends?.move?.testCollision?.(from, p, { type: "move", mode: "any" }),
+    );
+  const goal = candidates.find((p) => !blocked(p)) ?? candidates[0];
+  if (edgeGap(from) > g) {
+    const speedFt = (Number(actor?.system?.attributes?.movement?.walk) || 30) * 2;
+    const speedPx = (speedFt / gridFt) * g;
+    const dx = goal.x - from.x;
+    const dy = goal.y - from.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const travel = Math.min(dist, speedPx);
+    const dest = doc.getSnappedPosition({
+      x: from.x + (dx / dist) * travel - (doc.width * g) / 2,
+      y: from.y + (dy / dist) * travel - (doc.height * g) / 2,
+    });
+    if (signal.aborted) return;
+    await Promise.race([
+      doc.move({ x: dest.x, y: dest.y }),
+      new Promise((r) => setTimeout(r, 10_000)),
+    ]);
+  }
+  const now = center(doc._source.x, doc._source.y);
+  if (edgeGap(now) <= g) await runOutcome("npc_flee_escape", doc);
+  else log(`${doc.name}: runs for the edge (${Math.round((edgeGap(now) / g) * gridFt)} ft to go)`);
 }
 
 async function say(snap: Snapshot, text: string): Promise<void> {

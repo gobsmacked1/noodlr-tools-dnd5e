@@ -27,6 +27,8 @@ export interface ActivitySnap {
   note: string;
   /** False for a weapon the creature is not proficient with (dnd5e's proficiency multiplier 0). */
   proficient?: boolean;
+  /** Used up when used (a potion, a scroll). */
+  consumable?: boolean;
 }
 
 export interface CreatureSnap {
@@ -41,6 +43,10 @@ export interface CreatureSnap {
   /** "unhurt", "hurt", "badly hurt", "down": what a creature can tell by looking. */
   state: string;
   conditions: string[];
+  /** Its size ("Small", "Medium"…), when this creature's mind notices sizes. */
+  size?: string;
+  /** It casts spells, when this creature's mind notices that. */
+  caster?: boolean;
 }
 
 export interface NpcSnap {
@@ -53,11 +59,17 @@ export interface NpcSnap {
   /** Multiattack text when the sheet has one: lets one action make several attacks. */
   multiattack: string | null;
   creatures: CreatureSnap[];
+  /** Ways out of the fight it is offered this turn (morale.ts). */
+  morale?: { flee: boolean; surrender: boolean; mercy: boolean };
 }
 
 /** Standard actions every creature has, carried out without an activity on the sheet. */
 export const STANDARD = ["dash", "dodge", "hide"] as const;
 export type Standard = (typeof STANDARD)[number];
+
+/** Ways out of the fight, offered only when morale.ts allows them. */
+export const YIELDS = ["flee", "surrender", "mercy"] as const;
+export type Yield = (typeof YIELDS)[number];
 
 export interface Use {
   /** An activity key, "multiattack", a standard action, or "none". */
@@ -109,6 +121,10 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
     const use = str(u?.use, 40).toLowerCase();
     if (!use || use === "none") return { use: "none" };
     if (timing === "action" && (STANDARD as readonly string[]).includes(use)) return { use };
+    if (timing === "action" && (YIELDS as readonly string[]).includes(use)) {
+      if (!npc.morale?.[use as Yield]) throw new Error(`"${use}" is not open to you now`);
+      return { use };
+    }
     if (timing === "action" && use === "multiattack") {
       if (!npc.multiattack) throw new Error("you have no Multiattack");
       const list = Array.isArray(u.attacks) ? u.attacks : [];
@@ -205,8 +221,11 @@ export function describeMenu(npc: NpcSnap): string {
   );
   lines.push("", "Creatures you can see (distance now):");
   for (const c of npc.creatures) {
+    const looks = [c.size?.toLowerCase(), c.caster ? "casts spells" : ""]
+      .filter(Boolean)
+      .join(", ");
     lines.push(
-      `- ${c.name} — ${c.side}, ${c.distanceFt} ft, ${c.state}${c.conditions.length ? `, ${c.conditions.join(", ")}` : ""}${c.totalCover ? " (behind total cover: cannot be targeted from here)" : c.walkable === false ? " (beyond a wall or window: no way to walk up to it)" : ""}`,
+      `- ${c.name} — ${c.side}${looks ? ` (${looks})` : ""}, ${c.distanceFt} ft, ${c.state}${c.conditions.length ? `, ${c.conditions.join(", ")}` : ""}${c.totalCover ? " (behind total cover: cannot be targeted from here)" : c.walkable === false ? " (beyond a wall or window: no way to walk up to it)" : ""}`,
     );
   }
   if (!npc.creatures.length) lines.push("- none");
@@ -232,6 +251,18 @@ export function describeMenu(npc: NpcSnap): string {
     "- dodge: take the Dodge action",
     "- hide: try to hide (a Stealth roll)",
   );
+  if (npc.morale?.flee)
+    lines.push(
+      "- flee: give up the fight and run for the edge of the area (you will not attack again)",
+    );
+  if (npc.morale?.surrender)
+    lines.push(
+      "- surrender: lay down your arms and yield to your foes (they take your belongings)",
+    );
+  if (npc.morale?.mercy)
+    lines.push(
+      "- mercy: your foes have stopped fighting: spare them, taking their weapons, armour and coin",
+    );
   const bonus = list("bonus");
   lines.push("", "Bonus actions (at most one):", ...(bonus.length ? bonus : ["- none"]));
   return lines.join("\n");

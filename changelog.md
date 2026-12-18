@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0
+
+- **NPCs think as well as their Intelligence allows.** Nine tiers, from an insect's reflexes (INT 1)
+  to a mind bordering on omniscience (INT 23+), shape each NPC's turn: what it is told about how it
+  thinks, what it notices about its foes (their size from tier 2, who casts spells from tier 6) and
+  what it may use (items such as potions from tier 3). It still chooses with the model, but chooses
+  what that creature would plausibly do, not the cleverest move.
+- **NPCs read the rules for their own options.** Each NPC looks up what Noodlr's rules memory says
+  about its own weapons, features and spells, once per fight. From tier 4 it also sizes up one enemy
+  character (class, spells, weapons in hand, and what the rules say about them), one more for each
+  tier above.
+- **NPCs may flee, surrender or show mercy** (setting "NPCs may flee, surrender or show mercy", on):
+  - At a quarter of its hit points or less, a creature may **flee**: it runs for the edge of the scene
+    and no longer attacks; if it gets there, the party receives half its experience and its token
+    leaves the scene, with no loot.
+  - A creature of child-like wits or better may **surrender** instead: it turns Neutral, the party
+    receives its full experience, and its belongings and coin go to the nearest standing character.
+  - A lawful or non-evil creature of average wits or better may show **mercy** to a party that has
+    not attacked for a full round: it turns Neutral and takes the party's coin, held weapons and worn
+    armour.
+  - Mindless (INT 5 or less), non-good constructs, elementals, fiends, oozes, plants and undead fight
+    to the end.
+  - Every outcome is in Noodlr's action ledger with an Undo button (needs Noodlr 0.18.0).
+
 ## 0.2.3
 
 - **Attacks are no longer cut off while Midi QoL waits for reactions.** Each attack or spell may now

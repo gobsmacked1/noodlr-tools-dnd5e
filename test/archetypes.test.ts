@@ -1,0 +1,102 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { describeMenu, validateChoice, type NpcSnap } from "../src/menu";
+import { baseName, knowledgeParagraph, lookupNames, notables } from "../src/knowledge";
+import { npcTurnPrompt } from "../src/prompt";
+
+const goblin: NpcSnap = {
+  name: "Goblin Boss",
+  speedFt: 30,
+  role: "Skirmisher",
+  state: "badly hurt",
+  conditions: [],
+  multiattack: null,
+  activities: [
+    {
+      key: "a1",
+      uuid: "x",
+      label: "Scimitar (Midi Attack)",
+      timing: "action",
+      rangeFt: 5,
+      melee: true,
+      targeted: true,
+      maxTargets: 1,
+      aims: "enemy",
+      note: "",
+    },
+  ],
+  creatures: [
+    {
+      name: "PT Wizard",
+      uuid: "w",
+      side: "enemy",
+      distanceFt: 10,
+      state: "unhurt",
+      conditions: [],
+      size: "Medium",
+      caster: true,
+    },
+  ],
+  morale: { flee: true, surrender: false, mercy: false },
+};
+
+test("a way out is accepted only when it is open, and is listed only then", () => {
+  assert.equal(validateChoice({ action: { use: "flee" } }, goblin).action.use, "flee");
+  assert.throws(() => validateChoice({ action: { use: "surrender" } }, goblin), /not open to you/);
+  assert.throws(
+    () => validateChoice({ action: { use: "flee" } }, { ...goblin, morale: undefined }),
+    /not open to you/,
+  );
+  const menu = describeMenu(goblin);
+  assert.match(menu, /- flee: give up the fight/);
+  assert.doesNotMatch(menu, /- surrender:/);
+  assert.doesNotMatch(menu, /- mercy:/);
+});
+
+test("what a mind notices about its foes shows in the menu", () => {
+  assert.match(describeMenu(goblin), /PT Wizard — enemy \(medium, casts spells\), 10 ft/);
+  const dull = {
+    ...goblin,
+    creatures: [{ ...goblin.creatures[0], size: undefined, caster: undefined }],
+  };
+  assert.match(describeMenu(dull), /PT Wizard — enemy, 10 ft/);
+});
+
+test("rules lookups use the plain names of a creature's options", () => {
+  assert.equal(baseName("Scimitar (Midi Attack)"), "Scimitar");
+  assert.equal(baseName("Fire Bolt [cantrip]"), "Fire Bolt");
+  assert.deepEqual(
+    lookupNames(["Scimitar (Midi Attack)", "Scimitar", "Nimble Escape", "Hi", "Bow"], 5),
+    ["Scimitar", "Nimble Escape", "Bow"],
+  );
+});
+
+test("a look at an enemy's sheet names class, spells (highest first) and weapons in hand", () => {
+  const actor = {
+    items: [
+      { type: "class", name: "Cleric", system: { levels: 5 } },
+      { type: "spell", name: "Sacred Flame", system: { level: 0 } },
+      { type: "spell", name: "Spirit Guardians", system: { level: 3 } },
+      { type: "weapon", name: "Mace", system: { equipped: true } },
+      { type: "weapon", name: "Sling", system: { equipped: false } },
+    ],
+  };
+  assert.deepEqual(notables(actor), {
+    who: "Cleric 5",
+    names: ["Spirit Guardians", "Sacred Flame", "Mace"],
+  });
+});
+
+test("the turn prompt carries the mind and what the creature knows", () => {
+  const p = npcTurnPrompt("MENU", "Strike and move.", "", {
+    mind: "How you think (animal mind): instinct.",
+    knowledge: knowledgeParagraph({
+      own: ["Scimitar: a curved blade."],
+      foes: ["PT Wizard, a Wizard 5"],
+    }),
+  });
+  assert.match(p, /MENU\n\nHow you think \(animal mind\)/);
+  assert.match(p, /What the rules say about your options:\n- Scimitar/);
+  assert.match(p, /What you have worked out about some of your foes:\n- PT Wizard/);
+  assert.ok(p.endsWith("Your turn."));
+});

@@ -25,6 +25,14 @@ export function registerSettings(): void {
     type: Boolean,
     default: true,
   });
+  game.settings.register(MODULE_ID, SETTINGS.npcMorale, {
+    name: "NOODLR_TOOLS.Settings.NpcMorale.Name",
+    hint: "NOODLR_TOOLS.Settings.NpcMorale.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+  });
   game.settings.register(MODULE_ID, SETTINGS.ambushLaunch, {
     scope: "world",
     config: false,
@@ -34,6 +42,8 @@ export function registerSettings(): void {
 }
 
 export const ambushOn = (): boolean => Boolean(game.settings.get(MODULE_ID, SETTINGS.npcAmbush));
+
+export const moraleOn = (): boolean => Boolean(game.settings.get(MODULE_ID, SETTINGS.npcMorale));
 
 /** The world launch (its `lastPlayed` stamp) whose ambush pass has already run. */
 export const launchPassDone = (): string =>

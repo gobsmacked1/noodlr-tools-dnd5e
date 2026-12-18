@@ -2,7 +2,9 @@
 // dnd5e's data paths live; everything is read, nothing is changed.
 
 import type { ActivitySnap, CreatureSnap, NpcSnap, Timing } from "./menu";
+import { moraleOptions, type Nature } from "./morale";
 import { LEADER_TACTICS, ROLE_TACTICS, classify, type RoleFacts } from "./roles";
+import { tierFor, tierInfo, type Tier } from "./tiers";
 
 export interface Snapshot {
   npc: NpcSnap;
@@ -10,6 +12,35 @@ export interface Snapshot {
   activities: Map<string, any>;
   creatures: Map<string, any>;
   tactics: string;
+  tier: Tier;
+  nature: Nature;
+}
+
+/** The creature's tier and nature, from its sheet (dnd5e paths, omitted when absent). */
+export function natureOf(actor: any): Nature {
+  const sys = actor?.system ?? {};
+  return {
+    tier: tierFor(Number(sys.abilities?.int?.value)),
+    type: String(sys.details?.type?.value ?? "").toLowerCase(),
+    alignment: String(sys.details?.alignment ?? ""),
+    hp: sys.attributes?.hp,
+  };
+}
+
+/** It casts spells: spell items, or a spell slot with charges left. */
+export function castsSpells(actor: any): boolean {
+  if (
+    [...(actor?.items ?? [])].some((i: any) => i.type === "spell" && Number(i.system?.level) >= 0)
+  )
+    return true;
+  const spells = actor?.system?.spells ?? {};
+  return Object.values(spells).some((s: any) => Number(s?.max) > 0);
+}
+
+/** dnd5e's size label ("Medium"), or "" when the sheet has none. */
+function sizeLabel(actor: any): string {
+  const key = actor?.system?.traits?.size;
+  return key ? String(CONFIG.DND5E?.actorSizes?.[key]?.label ?? key) : "";
 }
 
 /** Sheet prose as plain text, with dnd5e's inline references rendered as their words. */
@@ -153,12 +184,18 @@ export function totalCover(attacker: any, target: any, activity?: any): boolean 
  * The menu for `combatant`'s turn, or null when there is nothing to offer (no token or actor on
  * the canvas). `perceives` is noodlr's detection test.
  */
-export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean): Snapshot | null {
+export function snapshot(
+  combatant: any,
+  perceives: (a: any, b: any) => boolean,
+  opts: { partyStoodDown?: boolean; yields?: boolean } = {},
+): Snapshot | null {
   const token = combatant?.token;
   const actor = combatant?.actor;
   const scene = token?.parent;
   if (!token?.object || !actor || !scene) return null;
   const sys = actor.system ?? {};
+  const nature = natureOf(actor);
+  const tier = tierInfo(nature.tier);
   const g = Number(scene.grid?.size) || 100;
   const gridFt = Number(scene.grid?.distance) || 5;
 
@@ -180,6 +217,8 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
       multiattack = plain(item.system?.description?.value, 300, names) || item.name;
       continue;
     }
+    // A mind below tier 3 does not think to use what it carries.
+    if (item.type === "consumable" && !tier.items) continue;
     const list = item.system?.activities?.contents ?? [...(item.system?.activities ?? [])];
     for (const a of list) {
       const timing = timingOf(a);
@@ -220,6 +259,7 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
         aims,
         note: a.type === "attack" ? "" : plain(item.system?.description?.value, 140, names),
         proficient: item.type === "weapon" ? item.system?.proficiencyMultiplier !== 0 : undefined,
+        consumable: item.type === "consumable" || undefined,
       });
       activities.set(key, a);
       facts.push({
@@ -285,6 +325,8 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
       totalCover: r.totalCover || undefined,
       state: healthState(r.t.actor.system?.attributes?.hp),
       conditions: statusNames(r.t.actor),
+      size: tier.sizes ? sizeLabel(r.t.actor) || undefined : undefined,
+      caster: tier.casters && r.side === "enemy" ? castsSpells(r.t.actor) || undefined : undefined,
     };
   });
 
@@ -305,6 +347,10 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
     activities: snaps,
     multiattack,
     creatures: creatureSnaps,
+    morale:
+      opts.yields === false
+        ? { flee: false, surrender: false, mercy: false }
+        : moraleOptions(nature, Boolean(opts.partyStoodDown)),
   };
   return {
     npc,
@@ -312,5 +358,7 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
     activities,
     creatures,
     tactics: `${ROLE_TACTICS[role]}${leader ? ` ${LEADER_TACTICS}` : ""}`,
+    tier,
+    nature,
   };
 }
