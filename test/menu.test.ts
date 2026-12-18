@@ -112,6 +112,21 @@ test("a creature seen through a window can be shot but not reached in melee", ()
   assert.match(describeMenu(behind), /PT Fighter — enemy, 25 ft, unhurt \(beyond a wall or window/);
 });
 
+test("a creature behind total cover cannot be targeted at all, and the fallback looks elsewhere", () => {
+  const covered: NpcSnap = {
+    ...boss,
+    creatures: [{ ...boss.creatures[0], totalCover: true }],
+  };
+  for (const use of ["a1", "a2"]) {
+    assert.throws(
+      () => validateChoice({ action: { use, targets: ["PT Fighter"] } }, covered),
+      /out of reach/,
+    );
+  }
+  assert.match(describeMenu(covered), /behind total cover/);
+  assert.equal(fallbackChoice(covered).action.use, "dash");
+});
+
 test("dash doubles the reach of a move", () => {
   assert.throws(
     () => validateChoice({ action: { use: "a1", targets: ["PT Wizard"] } }, boss),

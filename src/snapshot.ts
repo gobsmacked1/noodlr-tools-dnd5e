@@ -136,6 +136,20 @@ function timingOf(activity: any): Timing {
 }
 
 /**
+ * Whether Midi QoL rates `target` as behind total cover from `attacker` (its own cover rules, e.g.
+ * Simple Cover 5e): Midi then refuses any use on it without starting a workflow. False without Midi.
+ */
+export function totalCover(attacker: any, target: any, activity?: any): boolean {
+  const compute = (globalThis as any).MidiQOL?.computeCoverBonus;
+  if (typeof compute !== "function" || !attacker || !target) return false;
+  try {
+    return compute(attacker, target, activity) === Infinity;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The menu for `combatant`'s turn, or null when there is nothing to offer (no token or actor on
  * the canvas). `perceives` is noodlr's detection test.
  */
@@ -223,6 +237,7 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
   }
 
   // Creatures it perceives: allies share its disposition, enemies are on the other side.
+  const anyAttack = [...activities.values()].find((a) => a.type === "attack");
   const mine = token.disposition;
   const center = token.object.center;
   const size = (t: any) => Math.max(Number(t.width) || 1, Number(t.height) || 1);
@@ -249,7 +264,7 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
         type: "move",
         mode: "any",
       });
-      return { t, side, ft, walkable };
+      return { t, side, ft, walkable, totalCover: totalCover(token.object, t, anyAttack) };
     })
     .filter((r: any) => r.side)
     .sort((a: any, b: any) => a.ft - b.ft);
@@ -267,6 +282,7 @@ export function snapshot(combatant: any, perceives: (a: any, b: any) => boolean)
       side: r.side,
       distanceFt: r.ft,
       walkable: r.walkable,
+      totalCover: r.totalCover || undefined,
       state: healthState(r.t.actor.system?.attributes?.hp),
       conditions: statusNames(r.t.actor),
     };

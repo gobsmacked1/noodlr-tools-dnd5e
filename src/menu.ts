@@ -36,6 +36,8 @@ export interface CreatureSnap {
   distanceFt: number;
   /** A straight walk to it is clear of walls (false: seen through a window or invisible wall). */
   walkable?: boolean;
+  /** Midi QoL rates it as behind total cover from here: nothing can target it. */
+  totalCover?: boolean;
   /** "unhurt", "hurt", "badly hurt", "down": what a creature can tell by looking. */
   state: string;
   conditions: string[];
@@ -79,6 +81,7 @@ export const MAX_MULTIATTACK = 4;
 /** Within reach this turn: already in range, or in range after a move of up to `speedFt`. */
 export function reachable(a: ActivitySnap, c: CreatureSnap, speedFt: number): boolean {
   if (a.rangeFt === null) return false;
+  if (c.totalCover) return false;
   if (a.melee && c.walkable === false) return false;
   return c.distanceFt <= a.rangeFt + speedFt;
 }
@@ -166,7 +169,7 @@ export function fallbackChoice(npc: NpcSnap): Choice {
   const enemies = npc.creatures
     .filter((c) => c.side === "enemy" && c.state !== "down")
     .sort((a, b) => a.distanceFt - b.distanceFt);
-  const nearest = enemies[0];
+  const nearest = enemies.find((c) => !c.totalCover) ?? enemies[0];
   const none: Choice = {
     move: null,
     action: { use: "dodge" },
@@ -203,7 +206,7 @@ export function describeMenu(npc: NpcSnap): string {
   lines.push("", "Creatures you can see (distance now):");
   for (const c of npc.creatures) {
     lines.push(
-      `- ${c.name} — ${c.side}, ${c.distanceFt} ft, ${c.state}${c.conditions.length ? `, ${c.conditions.join(", ")}` : ""}${c.walkable === false ? " (beyond a wall or window: no way to walk up to it)" : ""}`,
+      `- ${c.name} — ${c.side}, ${c.distanceFt} ft, ${c.state}${c.conditions.length ? `, ${c.conditions.join(", ")}` : ""}${c.totalCover ? " (behind total cover: cannot be targeted from here)" : c.walkable === false ? " (beyond a wall or window: no way to walk up to it)" : ""}`,
     );
   }
   if (!npc.creatures.length) lines.push("- none");

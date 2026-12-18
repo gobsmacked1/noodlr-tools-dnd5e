@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2
+
+- **No more shooting at walls.** A creature that Midi QoL rates as behind total cover (with your cover
+  rules, such as Simple Cover 5e) is no longer offered as a target; Midi refuses such an attack
+  without rolling, so in the first unattended fight the Hobgoblin Captain "fired" his longbow at the
+  wizard for six rounds and never rolled once. The careful default turn also picks an enemy it can
+  actually reach.
+- When Midi QoL refuses a use anyway, the bot's log now says so.
+- Fixed a turn that failed outright when a Multiattack listed an attack without a target.
+
 ## 0.2.1
 
 - **NPCs also decide whether to hide when the world starts,** for the scene that is active then, not

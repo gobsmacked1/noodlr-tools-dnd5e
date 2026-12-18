@@ -112,7 +112,7 @@ async function decide(
 function summarize(c: Choice): string {
   const use = (u: Use) =>
     u.attacks
-      ? `multiattack (${u.attacks.map((a) => `${a.use}→${a.targets.join(", ")}`).join("; ")})`
+      ? `multiattack (${u.attacks.map((a) => `${a.use}${a.targets?.length ? `→${a.targets.join(", ")}` : ""}`).join("; ")})`
       : `${u.use}${u.targets?.length ? `→${u.targets.join(", ")}` : ""}`;
   const move = c.move
     ? `${c.move.when === "after" ? "then " : ""}move ${c.move.toward ? `toward ${c.move.toward}` : `away from ${c.move.awayFrom}`}; `
@@ -176,6 +176,12 @@ async function act(u: Use, snap: Snapshot): Promise<void> {
   if (done === "late") {
     warn(
       `${snap.npc.name}: ${activity.item?.name ?? u.use} did not finish in ${USE_LIMIT_MS / 1000} s; moving on`,
+    );
+  } else if (!done) {
+    // Midi ends a use it will not allow (total cover, an unseen target, out of range) with no
+    // workflow and only a notification on the bot's screen.
+    warn(
+      `${snap.npc.name}: Midi QoL refused ${activity.item?.name ?? u.use} (no workflow started)`,
     );
   }
 }
