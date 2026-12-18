@@ -4,7 +4,8 @@
 //
 //   npc_flee_start  — the creature turns to run (it will not attack again);
 //   npc_flee_escape — it reached the edge: half its XP to the party, then its token leaves the scene;
-//   npc_surrender   — Neutral, full XP to the party, its belongings go to the nearest standing PC;
+//   npc_surrender   — Neutral, full XP to the party, its belongings dropped as an Item Piles pile
+//                     beside it (or, without Item Piles, given to the nearest standing PC);
 //   npc_mercy       — Neutral; the party's coin, held weapons and donned armour go to the creature.
 
 import { MODULE_ID, log, warn } from "./constants";
@@ -183,15 +184,20 @@ const verbs = [
       await setFlag(token, "surrendered", undo);
       const award = await awardXp(Number(actor.system?.details?.xp?.value) || 0, pcs);
       undo.push(...award.undo);
-      const taker = nearestStanding(token, pcs);
+      const items = [...actor.items].filter(physical);
       let loot = "";
-      if (taker) {
-        const items = [...actor.items].filter(physical);
-        undo.push(...(await moveItems(actor, taker, items)));
-        undo.push(...(await moveCoin(actor, taker)));
-        loot = items.length
-          ? ` ${taker.name} takes ${items.map((i: any) => i.name).join(", ")}.`
-          : "";
+      const pile = await dropAsPile(token, items, undo);
+      if (pile) {
+        loot = items.length || pile.coin ? ` It drops its belongings (${pile.name}).` : "";
+      } else {
+        const taker = nearestStanding(token, pcs);
+        if (taker) {
+          undo.push(...(await moveItems(actor, taker, items)));
+          undo.push(...(await moveCoin(actor, taker)));
+          loot = items.length
+            ? ` ${taker.name} takes ${items.map((i: any) => i.name).join(", ")}.`
+            : "";
+        }
       }
       const gained = award.each ? ` The party gains ${award.each} XP each.` : "";
       await announce(token, `${token.name} surrenders.${loot}${gained}`);
@@ -228,6 +234,59 @@ const verbs = [
     },
   },
 ];
+
+/**
+ * With Item Piles active, a surrendering creature's belongings and coin become a pile beside it
+ * (Item Piles' own API); the undo deletes the pile and gives the creature its things back. Null when
+ * Item Piles is absent or refuses, so the caller hands the loot over instead.
+ */
+async function dropAsPile(
+  token: any,
+  items: any[],
+  undo: UndoOp[],
+): Promise<{ name: string; coin: boolean } | null> {
+  const api = (globalThis as any).game?.itempiles?.API;
+  if (!game.modules.get("item-piles")?.active || typeof api?.createItemPile !== "function")
+    return null;
+  const actor = token.actor;
+  const coin = { ...(actor.system?.currency ?? {}) };
+  const hasCoin = COINS.some((k) => Number(coin[k]) > 0);
+  if (!items.length && !hasCoin) return { name: "nothing", coin: false };
+  const g = Number(token.parent?.grid?.size) || 100;
+  const name = `${token.name}'s belongings`;
+  let made: any;
+  try {
+    made = await api.createItemPile({
+      position: { x: token.x + g, y: token.y },
+      sceneId: token.parent.id,
+      items: items.map((i) => i.toObject()),
+      tokenOverrides: { name },
+    });
+  } catch (err) {
+    warn(`Item Piles would not make a pile for ${token.name}:`, err);
+    return null;
+  }
+  if (!made?.tokenUuid) return null;
+  undo.push({ op: "delete", uuid: made.tokenUuid });
+  // Item Piles fills an unlinked pile a moment after creating it.
+  await new Promise((r) => setTimeout(r, 600));
+  if (hasCoin) {
+    const pile = await (globalThis as any).fromUuid(made.tokenUuid);
+    await pile?.actor?.update({ "system.currency": coin });
+    undo.push({ op: "update", uuid: actor.uuid, data: { "system.currency": coin } });
+    await actor.update({ "system.currency": Object.fromEntries(COINS.map((k) => [k, 0])) });
+  }
+  if (items.length) {
+    const originals = items.map((i) => i.toObject());
+    await actor.deleteEmbeddedDocuments(
+      "Item",
+      items.map((i) => i.id),
+    );
+    for (const o of originals)
+      undo.push({ op: "create", documentName: "Item", parentUuid: actor.uuid, data: o });
+  }
+  return { name, coin: hasCoin };
+}
 
 function nearestStanding(token: any, pcs: any[]): any | null {
   const at = token.object?.center ?? { x: token.x, y: token.y };

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- **A surrendering NPC drops its belongings as an Item Piles pile.** With Item Piles active, its items
+  and coin become a pile beside it ("Goblin Warrior's belongings") for the party to loot, instead of
+  landing in the nearest character's pack. Without Item Piles, they still go to the nearest standing
+  character. Undo removes the pile and gives the creature its things back.
+
 ## 0.3.0
 
 - **NPCs think as well as their Intelligence allows.** Nine tiers, from an insect's reflexes (INT 1)
