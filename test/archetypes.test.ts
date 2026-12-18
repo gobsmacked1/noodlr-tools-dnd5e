@@ -3,6 +3,19 @@ import assert from "node:assert/strict";
 import { describeMenu, validateChoice, type NpcSnap } from "../src/menu";
 import { baseName, knowledgeParagraph, lookupNames, notables } from "../src/knowledge";
 import { npcTurnPrompt } from "../src/prompt";
+import { isAggression } from "../src/aggression";
+
+test("a party's attacks are seen in Midi's usage cards as well as plain roll cards", () => {
+  const usage = (type: string) => ({ type: "usage", getAssociatedActivity: () => ({ type }) });
+  assert.equal(isAggression(usage("attack")), true);
+  assert.equal(isAggression(usage("save")), true);
+  assert.equal(isAggression(usage("damage")), true);
+  assert.equal(isAggression(usage("heal")), false);
+  assert.equal(isAggression(usage("utility")), false);
+  assert.equal(isAggression({ type: "attack" }), true);
+  assert.equal(isAggression({ type: "check" }), false);
+  assert.equal(isAggression({ type: "base" }), false);
+});
 
 const goblin: NpcSnap = {
   name: "Goblin Boss",

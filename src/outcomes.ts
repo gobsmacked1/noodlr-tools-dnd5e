@@ -166,7 +166,7 @@ const verbs = [
       await ChatMessage.create({
         content: `<p>${foundry.utils.escapeHTML(`${data.name} escapes.${gained}`)}</p>`,
       });
-      return { summary: `${data.name} fled the scene${gained}`, undo };
+      return { summary: `${data.name} fled the scene.${gained}`, undo };
     },
   },
   {

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2
+
+- **Mercy is offered only once the party has really stopped fighting.** With Midi QoL, a character's
+  attack and its damage are part of one action card, which the module did not count as an attack, so
+  in the first live fight the Goblin Boss spared a party whose cleric and rogue were still swinging.
+  Attacks, damaging spells and saving-throw spells in those cards now count.
+- NPC decisions are less often cut short (more room for the model's reply): in the same fight 6 of 33
+  turns fell back to the careful default for that reason.
+
 ## 0.3.1
 
 - **A surrendering NPC drops its belongings as an Item Piles pile.** With Item Piles active, its items

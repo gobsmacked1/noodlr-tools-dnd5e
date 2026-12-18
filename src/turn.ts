@@ -161,7 +161,9 @@ async function decide(
     const text: string = await api.llm.complete({
       model: npcModel(),
       messages,
-      maxTokens: 500,
+      // Reasoning counts against this on some providers: 500 cut 6 of 33 replies short once the
+      // prompt carried the tier, rules and foes.
+      maxTokens: 900,
       temperature: 0.7,
       // Low reasoning keeps a choice to a couple of seconds; the default can take most of a turn.
       reasoning: { effort: "low" },
