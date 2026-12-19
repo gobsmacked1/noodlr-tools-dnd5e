@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.0
+
+- **NPCs use their reactions when nobody is at the GM's seat.** With no human GM online, Midi QoL
+  shows an NPC's reaction prompt (Parry, Redirect Attack, Shield…) on the hosted bot, where it ran
+  down its countdown unanswered. Now the NPC model decides within that countdown whether the
+  creature reacts and with what, and the choice goes through the prompt's own buttons. With a human
+  GM online, they answer as before. Needs noodlr 0.18.4.
+- **The unattended table no longer waits on dialogs nobody sees.** On the hosted bot, a roll
+  configuration dialog for an NPC gets its default button (as a GM would press it), and any other
+  dialog that opens there is written to the log with its buttons and how long it stayed open.
+
 ## 0.7.3
 
 - **The wall check from 0.7.2 now actually works.** It read the reason from Midi QoL's range check,
