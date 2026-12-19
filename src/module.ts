@@ -7,7 +7,9 @@ import { watchReactionBanter } from "./banter";
 import { decideAmbushes, watchSceneActivation } from "./ambush";
 import { MODULE_ID, log, warn } from "./constants";
 import { clearTimed, watchExpiry } from "./effects";
+import { handleDealing, watchDealings, type DealingRequest } from "./dealings";
 import { helpVerb } from "./help";
+import { dealingVerb, hirelingEndVerb, hirelingRenewVerb, watchHirelings } from "./hirelings";
 import { forgetKnowledge } from "./knowledge";
 import { forgetLore } from "./lore";
 import { registerOutcomes } from "./outcomes";
@@ -60,7 +62,12 @@ Hooks.once("ready", () => {
   if (!api.memory?.recall) log("noodlr 0.17.0 or later lets NPCs read their Gamemaster notes");
   if (!registerOutcomes(api))
     log("noodlr 0.18.0 or later lets NPCs flee, surrender or show mercy (ledgered, with Undo)");
-  if (api.verbs?.register) registerSocial(api, [helpVerb]);
+  if (api.verbs?.register) {
+    registerSocial(api, [helpVerb]);
+    for (const v of [dealingVerb, hirelingEndVerb, hirelingRenewVerb]) api.verbs.register(v);
+    watchDealings();
+    watchHirelings();
+  }
   watchAggression();
   Hooks.on("deleteCombat", (combat: any) => {
     forgetLore(`combat:${combat.id}`);
@@ -76,5 +83,10 @@ Hooks.once("ready", () => {
   watchReactionBanter();
   watchSceneActivation();
   const mod = game.modules.get(MODULE_ID);
-  if (mod) mod.api = { decideAmbushes: () => decideAmbushes() };
+  if (mod)
+    mod.api = {
+      decideAmbushes: () => decideAmbushes(),
+      /** For tests on a GM client: what the dealings dialog sends once the player has rolled. */
+      dealing: (req: DealingRequest) => handleDealing({ ...req, type: "dealing" }),
+    };
 });

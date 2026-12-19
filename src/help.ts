@@ -8,7 +8,7 @@
 // For players it is a player verb (Polly), ledgered; NPCs use the attack form from their menu.
 
 import { helpAgainst, helpCheck, stabilize } from "./effects";
-import { actionTaken, combatantNamed, markAction, refuse } from "./social";
+import { actionTaken, combatantNamed, markAction, refuse, shownName } from "./social";
 
 export const FIRST_AID_DC = 10;
 
@@ -83,7 +83,11 @@ export const helpVerb = {
       const uuid = await helpAgainst(token, enemy);
       if (uuid) undo.push({ op: "delete", uuid });
       const text = `${token.name} feints at ${enemy.name}: the next attack on it has advantage.`;
-      return { summary: text, playerSummary: text, undo };
+      return {
+        summary: text,
+        playerSummary: `${token.name} feints at ${shownName(enemy)}: the next attack on it has advantage.`,
+        undo,
+      };
     }
     if (kind === "check") {
       const skill = skillKey(String(args.skill ?? ""));

@@ -115,6 +115,9 @@ export async function takeTurn(
     mind:
       `How you think (${snap.tier.label} mind): ${snap.tier.mind}` +
       (rage ? `\nYou are enraged at ${rage}: go for ${rage} above all else.` : "") +
+      (flags.hireling
+        ? `\nYou are ${game.actors?.get(flags.hireling.employerActor)?.name ?? "your employer"}'s hireling: fight for the party and protect your employer.`
+        : "") +
       (combatant.actor?.effects?.some?.((e: any) => e.getFlag?.(MODULE_ID, "rage"))
         ? "\nYou are in a rage: you hit harder in melee and shrug off blows."
         : ""),

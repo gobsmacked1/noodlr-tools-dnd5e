@@ -12,6 +12,7 @@
 
 import { MODULE_ID, log } from "./constants";
 import { banterOn, npcModel } from "./settings";
+import { speakerFor } from "./social";
 
 export const BANTER_STEP = 5;
 
@@ -121,7 +122,7 @@ export async function maybeBanter(
   if (!line) return "";
   await ChatMessage.create({
     content: `<p>${foundry.utils.escapeHTML(line)}</p>`,
-    speaker: ChatMessage.getSpeaker({ token }),
+    speaker: speakerFor(token),
     style: CONST.CHAT_MESSAGE_STYLES.IC,
     // Noodlr's in-character reader skips flagged lines; this one is spoken below, once, for everyone.
     flags: { noodlr: { banter: true }, [MODULE_ID]: { banter: { at: pc.id, chance } } },

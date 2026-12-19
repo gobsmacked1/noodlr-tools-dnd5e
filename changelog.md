@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.0
+
+- **Dealings with NPCs out of combat: Bribe, Parley, Insight and Recruit.** A player opens them from a
+  handshake button on an NPC token's HUD; it shows only what their character is trained for
+  (Deception, Intimidation, Insight or Persuasion; the player picks the skill). The DC is 10 + the
+  NPC's proficiency bonus + its INT (Deception), CHA (Intimidation, Insight) or WIS (Persuasion).
+  - **The fee** is the NPC's daily wage by challenge rating (2 sp at CR 0, 4 at 1/8, 10 at 1/4, 20 at
+    1/2, 30 at 1, then 10 × CR² sp), shown against the character's purse. They pay or cancel, write
+    their request (50 words at most), then roll.
+  - **A success** costs the fee and the NPC does its best for what was asked; try again after 24 hours
+    of game time. **A natural 20**: the same, and they may try again at once. **A failure**: it
+    refuses with an excuse and returns the money; 24 hours. **A natural 1**: it refuses and keeps the
+    money; a week.
+  - **Bribe**: the NPC answers in character and may do one thing (leave the scene, go to a named place,
+    open or close the door nearest it). A Lawful NPC answers a bribe with an insult instead.
+  - **Parley**: the NPC shares what it knows from your campaign notes, as rumours; a chaotic or evil
+    one may mislead. Only that player and the Gamemasters see it.
+  - **Insight** (free, once a day per NPC): Polly tells the player what the creature's moral character
+    seems to be: truthfully on a success, vaguely on a failure, misleadingly on a natural 1.
+  - **Recruit**: the NPC turns Friendly and follows its employer for a day (within two squares after
+    each of their moves), joins any fight they are in and fights for the party. One hireling per
+    player. When the day is up its employer is asked to pay for another; otherwise it goes back where
+    it was hired.
+  - Never-yield creatures cannot be dealt with (Insight still works). Everything is in Noodlr's action
+    ledger with an Undo button.
+- Outcome lines and NPC speech no longer reveal a creature's name when its nameplate is hidden from
+  the players ("the creature", "Unknown creature").
+
 ## 0.6.0
 
 - **NPC Banter** (setting "Enable NPC Banter", on by default). Hostile NPCs who speak a language now

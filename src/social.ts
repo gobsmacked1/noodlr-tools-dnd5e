@@ -118,6 +118,23 @@ function currentTurn(scene: any): { combat: any; token: any } | null {
   return combat && token ? { combat, token } : null;
 }
 
+/**
+ * The name a player may read for `t`: its own when its nameplate shows to everyone (hover or always),
+ * else "the creature" — an outcome line must not reveal a name the player cannot see.
+ */
+export function shownName(t: any): string {
+  const modes = (globalThis as any).CONST?.TOKEN_DISPLAY_MODES ?? {};
+  const known = [modes.HOVER, modes.ALWAYS].includes(t?.displayName) || t?.actor?.hasPlayerOwner;
+  return known ? String(t.name) : "the creature";
+}
+
+/** A chat speaker for `token` that names it only as the players see it. */
+export function speakerFor(token: any): Record<string, unknown> {
+  const speaker = ChatMessage.getSpeaker({ token });
+  const seen = shownName(token);
+  return seen === "the creature" ? { ...speaker, alias: "Unknown creature" } : speaker;
+}
+
 export function refuse(message: string): never {
   const err = new Error(message) as Error & { playerMessage: string };
   err.playerMessage = message;
@@ -146,7 +163,7 @@ export function combatantNamed(
   const exact = byRef.length ? byRef : pool.filter((t: any) => t.name.toLowerCase() === w);
   const found = exact.length ? exact : pool.filter((t: any) => t.name.toLowerCase().includes(w));
   if (!found.length) refuse(`${token.name} sees no one called "${want}" here.`);
-  if (found.length > 1) refuse(`Which one? ${found.map((t: any) => t.name).join(", ")}.`);
+  if (found.length > 1) refuse(`Which one? ${found.map((t: any) => shownName(t)).join(", ")}.`);
   return found[0];
 }
 
@@ -208,22 +225,25 @@ function socialVerb(kind: SocialKind): any {
         if (took && effect.status === "frightened")
           await setTokenFlag(target, "afraidOf", token.id, undo);
         text = took
-          ? `${target.name} is ${PRESENT[effect.status] ?? effect.status} until the end of its next turn.`
-          : `${target.name} shrugs it off: it cannot be ${effect.status}.`;
+          ? `§ is ${PRESENT[effect.status] ?? effect.status} until the end of its next turn.`
+          : `§ shrugs it off: it cannot be ${effect.status}.`;
       } else if (effect.kind === "noTarget") {
         await cannotTarget(target, token.id, undo);
-        text = `${target.name} will not go after ${token.name} on its next turn.`;
+        text = `§ will not go after ${token.name} on its next turn.`;
       } else if (effect.kind === "insist") {
         await insistOn(target, token.id, combat, undo);
-        text = `${target.name} fixes on ${token.name} and means to go after them for a minute.`;
+        text = `§ fixes on ${token.name} and means to go after them for a minute.`;
       } else {
         await turnHostile(target, undo);
         await applyRage(target, combat, undo);
-        text = `${target.name} flies into a rage.`;
+        text = `§ flies into a rage.`;
       }
+      // The GM's record names the creature; the player reads only the name they can see.
+      const seen = shownName(target);
+      const forPlayer = text.replaceAll("§", seen).replace(/^the creature/, "The creature");
       return {
-        summary: `${s.label} by ${token.name} on ${target.name}: ${total} vs DC ${dc} (10 + prof + ${s.dcAbility.toUpperCase()}) → ${total >= dc ? "success" : "failure"}. ${text}`,
-        playerSummary: text,
+        summary: `${s.label} by ${token.name} on ${target.name}: ${total} vs DC ${dc} (10 + prof + ${s.dcAbility.toUpperCase()}) → ${total >= dc ? "success" : "failure"}. ${text.replaceAll("§", target.name)}`,
+        playerSummary: forPlayer,
         undo,
       };
     },
