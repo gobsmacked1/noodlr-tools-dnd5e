@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.2
+
+- **No more shots into a wall.** An NPC's menu now also asks Midi QoL's range check whether a wall
+  blocks the attack (Midi's "walls block range"). Before, only Midi's cover bonus was asked, and it
+  can see partial cover where the range check refuses the attack outright: the Hobgoblin Captain
+  fired his longbow through a wall six turns running, each shot refused, instead of moving or
+  choosing something else.
+
 ## 0.7.1
 
 - **A hireling now follows its employer.** It measured the distance from where the employer's move

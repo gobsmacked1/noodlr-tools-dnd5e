@@ -170,12 +170,25 @@ function timingOf(activity: any): Timing {
 /**
  * Whether Midi QoL rates `target` as behind total cover from `attacker` (its own cover rules, e.g.
  * Simple Cover 5e): Midi then refuses any use on it without starting a workflow. False without Midi.
+ * Two tests, because Midi has two: the cover bonus, and its range check, which measures through
+ * walls its own way ("walls block range") and refused the Hobgoblin Captain's longbow six turns
+ * running where the cover bonus saw no total cover.
  */
 export function totalCover(attacker: any, target: any, activity?: any): boolean {
-  const compute = (globalThis as any).MidiQOL?.computeCoverBonus;
-  if (typeof compute !== "function" || !attacker || !target) return false;
+  const midi = (globalThis as any).MidiQOL;
+  if (!midi || !attacker || !target) return false;
   try {
-    return compute(attacker, target, activity) === Infinity;
+    if (midi.computeCoverBonus?.(attacker, target, activity) === Infinity) return true;
+  } catch {
+    // fall through to the range check
+  }
+  if (!activity || typeof midi.checkActivityRange !== "function") return false;
+  try {
+    const r = midi.checkActivityRange(activity, attacker, [target], false);
+    const walled = game.i18n.format("midi-qol.TargetTotalCover", {
+      name: attacker.actor?.name ?? "",
+    });
+    return r?.result === "fail" && r.reason === walled;
   } catch {
     return false;
   }
