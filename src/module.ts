@@ -3,6 +3,7 @@
 // module does nothing and says why once.
 
 import { watchAggression } from "./aggression";
+import { watchReactionBanter } from "./banter";
 import { decideAmbushes, watchSceneActivation } from "./ambush";
 import { MODULE_ID, log, warn } from "./constants";
 import { clearTimed, watchExpiry } from "./effects";
@@ -72,6 +73,7 @@ Hooks.once("ready", () => {
     }
   });
   watchExpiry();
+  watchReactionBanter();
   watchSceneActivation();
   const mod = game.modules.get(MODULE_ID);
   if (mod) mod.api = { decideAmbushes: () => decideAmbushes() };

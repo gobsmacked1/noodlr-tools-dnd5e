@@ -3,6 +3,7 @@
 // dnd5e roll and resolve everything; this module only picks what to try.
 
 import { partyStoodDown } from "./aggression";
+import { maybeBanter } from "./banter";
 import { helpAgainst } from "./effects";
 import { gapFt } from "./help";
 import { MODULE_ID, log, warn } from "./constants";
@@ -119,6 +120,12 @@ export async function takeTurn(
         : ""),
     knowledge: knowledgeParagraph(known),
   };
+  // Banter at the start of its turn (its own chance, from its stat block), alongside the decision.
+  void maybeBanter(
+    combatant.token,
+    [...snap.creatures.values()].filter((t: any) => t?.actor?.hasPlayerOwner),
+    "turn",
+  ).catch(() => undefined);
   let choice: Choice;
   let source = "model";
   try {
@@ -222,7 +229,6 @@ async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): Promise
       warn(`${snap.npc.name}: ${what} failed:`, err);
     }
   };
-  if (c.say) await step("speaking", () => say(snap, c.say));
   // A way out of the fight replaces the whole turn: ledgered through noodlr, then (fleeing) a run.
   if (c.action.use === "flee") {
     await step("fleeing", async () => {
@@ -433,14 +439,6 @@ async function fleeTurn(doc: any, signal: AbortSignal): Promise<void> {
   const now = center(doc._source.x, doc._source.y);
   if (edgeGap(now) <= g) await runOutcome("npc_flee_escape", doc);
   else log(`${doc.name}: runs for the edge (${Math.round((edgeGap(now) / g) * gridFt)} ft to go)`);
-}
-
-async function say(snap: Snapshot, text: string): Promise<void> {
-  await ChatMessage.create({
-    content: `<p>${foundry.utils.escapeHTML(text)}</p>`,
-    speaker: ChatMessage.getSpeaker({ token: snap.token }),
-    style: CONST.CHAT_MESSAGE_STYLES.IC,
-  });
 }
 
 /** Dodge lasts until the start of the creature's next turn: lift the one this module set. */

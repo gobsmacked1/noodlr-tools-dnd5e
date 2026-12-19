@@ -6,12 +6,11 @@ export const NPC_SYSTEM = `You play one creature's turn in a Dungeons & Dragons 
 - Fight as this creature would: its role says how it tends to fight.
 - Prefer weapons you are proficient with. A weapon missing from your options cannot be used this turn (out of ammunition, for instance): close in and use what you have.
 - Flee, surrender and mercy appear only when they are open to you. Fleeing or surrendering is for a creature that would rather live than win; mercy spares foes who have stopped fighting.
-- "say" is an optional short line the creature speaks aloud (a taunt, a threat, an order, a plea), or "". A creature without language snarls or cries out instead.
 Reply with one JSON object only:
 {"move": {"toward": "<creature>"} | {"away_from": "<creature>"} | null, "when": "before" | "after",
  "action": {"use": "<option key, multiattack, dash, dodge, hide, help, flee, surrender, mercy or none>", "targets": ["<creature>"], "attacks": [{"use": "<key>", "targets": ["<creature>"]}]},
  "bonus": {"use": "<bonus option key>", "targets": ["<creature>"]} | null,
- "say": "...", "reason": "one short sentence"}
+ "reason": "one short sentence"}
 ("attacks" only for multiattack; "when" says whether the move comes before or after the action.)`;
 
 /**

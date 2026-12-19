@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.0
+
+- **NPC Banter** (setting "Enable NPC Banter", on by default). Hostile NPCs who speak a language now
+  and then shout a one-sentence taunt at a character they can see, at the start of their turn or
+  when they take a reaction. How often depends on the creature: its Intelligence modifier plus twice
+  its Charisma modifier minus twice its Wisdom modifier, at 5% a point (0 to 100%), so the clever, the
+  brash and the foolish talk and the wise keep quiet. The line is written by the NPC model with the
+  target's species, class and gender in mind, posted in public chat as the creature, and read aloud
+  when Noodlr's text-to-speech is on (the creature's own voice, else its creature type's, else the
+  default). NPCs no longer speak a line on every turn: banter is now the only thing they say in a
+  fight, so turning it off keeps them silent. Needs Noodlr 0.18.2 for the voice.
+- Skill actions and Help work on a creature whose name the player cannot see (Polly points them at
+  it). The bot's log shows each NPC's tier and the ways out of the fight it was offered.
+
 ## 0.5.0
 
 - **In-combat skill actions, rebalanced.** The 0.4.0 versions could end a fight with one roll; they now

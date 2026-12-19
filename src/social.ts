@@ -138,7 +138,12 @@ export function combatantNamed(
     .filter(
       (t: any) => t && t !== token && !t.hidden && keep(t) && api?.perception?.detects?.(token, t),
     );
-  const exact = pool.filter((t: any) => t.name.toLowerCase() === w);
+  // Polly may name a creature by the ref her briefing gave it (its token id), for one whose name
+  // the player cannot see; it still has to be one this character perceives.
+  const byRef = /^[A-Za-z0-9]{16}$/.test(want.trim())
+    ? pool.filter((t: any) => t.id === want.trim())
+    : [];
+  const exact = byRef.length ? byRef : pool.filter((t: any) => t.name.toLowerCase() === w);
   const found = exact.length ? exact : pool.filter((t: any) => t.name.toLowerCase().includes(w));
   if (!found.length) refuse(`${token.name} sees no one called "${want}" here.`);
   if (found.length > 1) refuse(`Which one? ${found.map((t: any) => t.name).join(", ")}.`);
