@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1
+
+- **A hireling now follows its employer.** It measured the distance from where the employer's move
+  started (core's `moveToken` hook runs before the token document holds the new position), so it
+  always found them close by and stayed put. It now measures from the last point the move reached.
+
 ## 0.7.0
 
 - **Dealings with NPCs out of combat: Bribe, Parley, Insight and Recruit.** A player opens them from a

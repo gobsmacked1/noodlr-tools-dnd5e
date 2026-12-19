@@ -171,22 +171,26 @@ function hirelings(): any[] {
 }
 
 /** After an employer's move out of combat, the hireling walks to within two squares of them. */
-async function follow(moved: any): Promise<void> {
+async function follow(moved: any, movement: any): Promise<void> {
   const scene = moved.parent;
   if (game.combats?.some((c: any) => c.started && c.scene?.id === scene?.id)) return;
   const g = Number(scene.grid?.size) || 100;
+  // While the hook runs the document still holds the start of the move; where it got to is the last
+  // waypoint it passed.
+  const end = movement?.passed?.waypoints?.at?.(-1) ?? moved;
+  const at = { x: Number(end.x ?? moved.x), y: Number(end.y ?? moved.y) };
   for (const t of scene.tokens ?? []) {
     const h = t.getFlag?.(MODULE_ID, "hireling");
     if (!h || h.employerActor !== moved.actor?.id || t.id === moved.id) continue;
-    const dx = t.x - moved.x;
-    const dy = t.y - moved.y;
+    const dx = t.x - at.x;
+    const dy = t.y - at.y;
     const squares = Math.hypot(dx, dy) / g;
     if (squares <= 2) continue;
     // Stop one square short of the employer, on the side the hireling is coming from.
     const k = g / Math.hypot(dx, dy);
-    const dest = t.getSnappedPosition?.({ x: moved.x + dx * k, y: moved.y + dy * k }) ?? {
-      x: moved.x + g,
-      y: moved.y,
+    const dest = t.getSnappedPosition?.({ x: at.x + dx * k, y: at.y + dy * k }) ?? {
+      x: at.x + g,
+      y: at.y,
     };
     try {
       await t.move({ x: dest.x, y: dest.y });
@@ -308,8 +312,8 @@ async function askRenewal(msg: any): Promise<void> {
 }
 
 export function watchHirelings(): void {
-  Hooks.on("moveToken", (moved: any) => {
-    if (game.users?.activeGM?.isSelf && moved?.actor?.hasPlayerOwner) void follow(moved);
+  Hooks.on("moveToken", (moved: any, movement: any) => {
+    if (game.users?.activeGM?.isSelf && moved?.actor?.hasPlayerOwner) void follow(moved, movement);
   });
   Hooks.on("combatStart", (combat: any) => {
     if (game.users?.activeGM?.isSelf)
