@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.3
+
+- **The wall check from 0.7.2 now actually works.** It read the reason from Midi QoL's range check,
+  but Midi's public range check never returns one, so nothing was caught and the Hobgoblin Captain
+  still shot into a wall every turn. The menu now asks Midi's own wall measure (`getDistance` with
+  walls blocking, the test inside its range check): measured on the fight's positions, it rules out
+  the two PCs the Captain kept shooting at (cover 0 and +2, yet walled) and keeps the two he can hit.
+
 ## 0.7.2
 
 - **No more shots into a wall.** An NPC's menu now also asks Midi QoL's range check whether a wall

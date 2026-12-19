@@ -182,13 +182,14 @@ export function totalCover(attacker: any, target: any, activity?: any): boolean 
   } catch {
     // fall through to the range check
   }
-  if (!activity || typeof midi.checkActivityRange !== "function") return false;
+  // The range check's wall test is `getDistance` with these options; -1 is "blocked". (Its public
+  // wrapper, checkActivityRange, drops the reason, so it cannot tell a wall from a long shot.)
+  if (typeof midi.getDistance !== "function") return false;
   try {
-    const r = midi.checkActivityRange(activity, attacker, [target], false);
-    const walled = game.i18n.format("midi-qol.TargetTotalCover", {
-      name: attacker.actor?.name ?? "",
-    });
-    return r?.result === "fail" && r.reason === walled;
+    const rules = (game.settings.get("midi-qol", "ConfigSettings") as any)?.optionalRules ?? {};
+    const ignore = Boolean(activity?.midiProperties?.ignoreFullCover);
+    if (!rules.wallsBlockRange || rules.wallsBlockRange === "none" || ignore) return false;
+    return midi.getDistance(attacker, target, { wallsBlock: true, includeCover: true }) === -1;
   } catch {
     return false;
   }
