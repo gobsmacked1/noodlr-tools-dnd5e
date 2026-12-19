@@ -133,8 +133,12 @@ export async function takeTurn(
   }
   if (ctx.signal.aborted) return false;
   const decided = Date.now();
+  const open = Object.entries(snap.npc.morale ?? {})
+    .filter(([, v]) => v)
+    .map(([k]) => k)
+    .concat(snap.npc.canHelp ? ["help"] : []);
   log(
-    `${snap.npc.name} (${snap.npc.role}, ${source} in ${decided - started} ms): ${summarize(choice)}${choice.reason ? ` — ${choice.reason}` : ""}`,
+    `${snap.npc.name} (${snap.npc.role}, tier ${snap.tier.tier}, ${source} in ${decided - started} ms${open.length ? `; open: ${open.join(", ")}` : ""}): ${summarize(choice)}${choice.reason ? ` — ${choice.reason}` : ""}`,
   );
   await carryOut(choice, snap, ctx.signal);
   log(
