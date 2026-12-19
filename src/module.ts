@@ -5,6 +5,8 @@
 import { watchAggression } from "./aggression";
 import { decideAmbushes, watchSceneActivation } from "./ambush";
 import { MODULE_ID, log, warn } from "./constants";
+import { clearTimed, watchExpiry } from "./effects";
+import { helpVerb } from "./help";
 import { forgetKnowledge } from "./knowledge";
 import { forgetLore } from "./lore";
 import { registerOutcomes } from "./outcomes";
@@ -12,7 +14,16 @@ import { registerSettings } from "./settings";
 import { registerSocial } from "./social";
 import { takeTurn } from "./turn";
 
-const FIGHT_FLAGS = ["fleeing", "enragedBy", "joined", "surrendered", "merciful"];
+const FIGHT_FLAGS = [
+  "fleeing",
+  "enragedBy",
+  "joined",
+  "surrendered",
+  "merciful",
+  "noTarget",
+  "insistOn",
+  "afraidOf",
+];
 
 async function clearFightFlags(combat: any): Promise<void> {
   for (const c of combat?.combatants ?? []) {
@@ -48,15 +59,19 @@ Hooks.once("ready", () => {
   if (!api.memory?.recall) log("noodlr 0.17.0 or later lets NPCs read their Gamemaster notes");
   if (!registerOutcomes(api))
     log("noodlr 0.18.0 or later lets NPCs flee, surrender or show mercy (ledgered, with Undo)");
-  if (api.verbs?.register) registerSocial(api);
+  if (api.verbs?.register) registerSocial(api, [helpVerb]);
   watchAggression();
   Hooks.on("deleteCombat", (combat: any) => {
     forgetLore(`combat:${combat.id}`);
     forgetKnowledge(`combat:${combat.id}`);
     // Marks that belong to one fight (fleeing, enraged, joined, stood down) end with it; the
     // creature keeps the disposition the fight left it with.
-    if (game.users?.activeGM?.isSelf) void clearFightFlags(combat);
+    if (game.users?.activeGM?.isSelf) {
+      void clearFightFlags(combat);
+      void clearTimed(combat);
+    }
   });
+  watchExpiry();
   watchSceneActivation();
   const mod = game.modules.get(MODULE_ID);
   if (mod) mod.api = { decideAmbushes: () => decideAmbushes() };

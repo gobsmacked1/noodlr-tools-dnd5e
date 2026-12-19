@@ -38,8 +38,10 @@ export interface CreatureSnap {
   distanceFt: number;
   /** A straight walk to it is clear of walls (false: seen through a window or invisible wall). */
   walkable?: boolean;
-  /** Midi QoL rates it as behind total cover from here: nothing can target it. */
+  /** Midi QoL rates it as behind total cover from here for every option: nothing can target it. */
   totalCover?: boolean;
+  /** Option keys Midi QoL would refuse on it for total cover (cover depends on the weapon or spell). */
+  blocked?: string[];
   /** "unhurt", "hurt", "badly hurt", "down": what a creature can tell by looking. */
   state: string;
   conditions: string[];
@@ -47,6 +49,12 @@ export interface CreatureSnap {
   size?: string;
   /** It casts spells, when this creature's mind notices that. */
   caster?: boolean;
+  /** It may not be targeted this turn, and why (persuaded, distracted, charmed, or fixed on another). */
+  untargetable?: string;
+  /** This creature insists on fighting it. */
+  insisted?: boolean;
+  /** This creature is frightened of it: it will not move closer. */
+  feared?: boolean;
 }
 
 export interface NpcSnap {
@@ -61,6 +69,8 @@ export interface NpcSnap {
   creatures: CreatureSnap[];
   /** Ways out of the fight it is offered this turn (morale.ts). */
   morale?: { flee: boolean; surrender: boolean; mercy: boolean };
+  /** It may take the Help action (tier 3+, an ally in sight): on an enemy within 5 ft. */
+  canHelp?: boolean;
 }
 
 /** Standard actions every creature has, carried out without an activity on the sheet. */
@@ -93,7 +103,7 @@ export const MAX_MULTIATTACK = 4;
 /** Within reach this turn: already in range, or in range after a move of up to `speedFt`. */
 export function reachable(a: ActivitySnap, c: CreatureSnap, speedFt: number): boolean {
   if (a.rangeFt === null) return false;
-  if (c.totalCover) return false;
+  if (c.totalCover || c.untargetable || c.blocked?.includes(a.key)) return false;
   if (a.melee && c.walkable === false) return false;
   return c.distanceFt <= a.rangeFt + speedFt;
 }
@@ -121,6 +131,13 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
     const use = str(u?.use, 40).toLowerCase();
     if (!use || use === "none") return { use: "none" };
     if (timing === "action" && (STANDARD as readonly string[]).includes(use)) return { use };
+    if (timing === "action" && use === "help") {
+      if (!npc.canHelp) throw new Error("you cannot help anyone now");
+      const t = named((Array.isArray(u.targets) ? u.targets : [u.targets])[0]);
+      if (t.side !== "enemy" || t.distanceFt > 5 || t.untargetable)
+        throw new Error("help needs an enemy within 5 feet");
+      return { use, targets: [t.name] };
+    }
     if (timing === "action" && (YIELDS as readonly string[]).includes(use)) {
       if (!npc.morale?.[use as Yield]) throw new Error(`"${use}" is not open to you now`);
       return { use };
@@ -164,6 +181,8 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
   const m = raw?.move;
   if (m && (m.toward || m.away_from || m.awayFrom)) {
     const when = m.when === "after" ? "after" : "before";
+    if (m.toward && named(m.toward).feared)
+      throw new Error(`you are too frightened of ${named(m.toward).name} to move closer`);
     move = m.toward
       ? { toward: named(m.toward).name, when }
       : { awayFrom: named(m.away_from ?? m.awayFrom).name, when };
@@ -185,7 +204,10 @@ export function fallbackChoice(npc: NpcSnap): Choice {
   const enemies = npc.creatures
     .filter((c) => c.side === "enemy" && c.state !== "down")
     .sort((a, b) => a.distanceFt - b.distanceFt);
-  const nearest = enemies.find((c) => !c.totalCover) ?? enemies[0];
+  const nearest =
+    enemies.find((c) => c.insisted && !c.totalCover) ??
+    enemies.find((c) => !c.totalCover && !c.untargetable) ??
+    enemies[0];
   const none: Choice = {
     move: null,
     action: { use: "dodge" },
@@ -221,7 +243,14 @@ export function describeMenu(npc: NpcSnap): string {
   );
   lines.push("", "Creatures you can see (distance now):");
   for (const c of npc.creatures) {
-    const looks = [c.size?.toLowerCase(), c.caster ? "casts spells" : ""]
+    const looks = [
+      c.size?.toLowerCase(),
+      c.caster ? "casts spells" : "",
+      c.insisted ? "you insist on fighting them" : "",
+      c.untargetable ? `you will not target them: ${c.untargetable}` : "",
+      c.feared ? "you are frightened of them: you will not move closer" : "",
+      c.blocked?.length ? `behind total cover for ${c.blocked.join(", ")}` : "",
+    ]
       .filter(Boolean)
       .join(", ");
     lines.push(
@@ -251,6 +280,10 @@ export function describeMenu(npc: NpcSnap): string {
     "- dodge: take the Dodge action",
     "- hide: try to hide (a Stealth roll)",
   );
+  if (npc.canHelp)
+    lines.push(
+      "- help: feint at an enemy within 5 ft (targets: that enemy) so your allies' next attack on it has advantage",
+    );
   if (npc.morale?.flee)
     lines.push(
       "- flee: give up the fight and run for the edge of the area (you will not attack again)",

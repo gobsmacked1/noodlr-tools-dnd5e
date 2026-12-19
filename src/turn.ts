@@ -3,6 +3,8 @@
 // dnd5e roll and resolve everything; this module only picks what to try.
 
 import { partyStoodDown } from "./aggression";
+import { helpAgainst } from "./effects";
+import { gapFt } from "./help";
 import { MODULE_ID, log, warn } from "./constants";
 import { knowledgeFor, knowledgeParagraph, knowledgeWithin } from "./knowledge";
 import { loreFor, loreParagraph, loreWithin } from "./lore";
@@ -12,6 +14,9 @@ import { NPC_SYSTEM, npcTurnPrompt, parseReply } from "./prompt";
 import { moraleOn, npcModel, npcTurnsOn } from "./settings";
 import { natureOf, snapshot, type Snapshot } from "./snapshot";
 import { tierInfo } from "./tiers";
+
+/** Conditions under which a creature can take no actions at all. */
+const INCAPACITATED = ["incapacitated", "paralyzed", "stunned", "unconscious", "petrified"];
 
 /** Conditions that keep a creature from running anywhere. */
 const HELD = [
@@ -63,6 +68,11 @@ export async function takeTurn(
     await fleeTurn(combatant.token, ctx.signal);
     return true;
   }
+  // Paralyzed, stunned and the like: the system says it can take no actions.
+  if (INCAPACITATED.some((s) => combatant.actor?.statuses?.has?.(s))) {
+    log(`${combatant.name}: cannot act this turn`);
+    return true;
+  }
   await endOwnDodge(combatant.actor);
   const yields = moraleOn() && Boolean(api?.verbs?.run);
   const snap = snapshot(combatant, perceives, { partyStoodDown: partyStoodDown(combat), yields });
@@ -103,7 +113,10 @@ export async function takeTurn(
     lore: loreParagraph(notes),
     mind:
       `How you think (${snap.tier.label} mind): ${snap.tier.mind}` +
-      (rage ? `\nYou are enraged at ${rage}: go for ${rage} above all else.` : ""),
+      (rage ? `\nYou are enraged at ${rage}: go for ${rage} above all else.` : "") +
+      (combatant.actor?.effects?.some?.((e: any) => e.getFlag?.(MODULE_ID, "rage"))
+        ? "\nYou are in a rage: you hit harder in melee and shrug off blows."
+        : ""),
     knowledge: knowledgeParagraph(known),
   };
   let choice: Choice;
@@ -235,6 +248,11 @@ async function act(u: Use, snap: Snapshot): Promise<void> {
     await actor.setFlag(MODULE_ID, DODGE_FLAG, true);
     return;
   }
+  if (u.use === "help") {
+    const enemy = snap.creatures.get(u.targets?.[0] ?? "");
+    if (enemy) await helpAgainst(snap.token, enemy);
+    return;
+  }
   if (u.use === "hide") {
     await actor.rollSkill({ skill: "ste" }, { configure: false });
     return;
@@ -246,6 +264,15 @@ async function act(u: Use, snap: Snapshot): Promise<void> {
   const activity = snap.activities.get(u.use);
   if (!activity) return;
   const targetUuids = (u.targets ?? []).map((n) => snap.creatures.get(n)?.uuid).filter(Boolean);
+  // A walk can stop short (a wall, a creature in the way): do not swing at what is out of reach.
+  const rangeFt = snap.npc.activities.find((a) => a.key === u.use)?.rangeFt;
+  const first = snap.creatures.get(u.targets?.[0] ?? "");
+  if (rangeFt && first && gapFt(snap.token, first) > rangeFt) {
+    log(
+      `${snap.npc.name}: ${u.targets?.[0]} is out of reach for ${activity.item?.name ?? u.use} after its move; holds the attack`,
+    );
+    return;
+  }
   // Midi can refuse a use without ever finishing its workflow (a rule it enforces, a dialog
   // nobody answers): never let one use hold the turn.
   let timer: ReturnType<typeof setTimeout> | undefined;

@@ -1,6 +1,7 @@
 // Reads an NPC's sheet and what it perceives into the menu's plain shapes (menu.ts). This is where
 // dnd5e's data paths live; everything is read, nothing is changed.
 
+import { MODULE_ID } from "./constants";
 import type { ActivitySnap, CreatureSnap, NpcSnap, Timing } from "./menu";
 import { moraleOptions, type Nature } from "./morale";
 import { LEADER_TACTICS, ROLE_TACTICS, classify, type RoleFacts } from "./roles";
@@ -277,7 +278,9 @@ export function snapshot(
   }
 
   // Creatures it perceives: allies share its disposition, enemies are on the other side.
-  const anyAttack = [...activities.values()].find((a) => a.type === "attack");
+  // Cover depends on the weapon or spell (Midi QoL with Simple Cover 5e rated a longbow shot as
+  // total cover where the first, melee, attack was not): test each targeted option.
+  const targetedKeys = snaps.filter((s) => s.targeted).map((s) => s.key);
   const mine = token.disposition;
   const center = token.object.center;
   const size = (t: any) => Math.max(Number(t.width) || 1, Number(t.height) || 1);
@@ -304,13 +307,31 @@ export function snapshot(
         type: "move",
         mode: "any",
       });
-      return { t, side, ft, walkable, totalCover: totalCover(token.object, t, anyAttack) };
+      const blocked = targetedKeys.filter((k) => totalCover(token.object, t, activities.get(k)));
+      const all = targetedKeys.length > 0 && blocked.length === targetedKeys.length;
+      return { t, side, ft, walkable, totalCover: all, blocked };
     })
     .filter((r: any) => r.side)
     .sort((a: any, b: any) => a.ft - b.ft);
+  // Limits set by the party's skill actions (effects.ts): whom it may not target this turn, whom it
+  // insists on, whom it fears.
+  const tf = token.flags?.[MODULE_ID] ?? {};
+  const noTarget = (tf.noTarget ?? {}) as Record<string, unknown>;
+  const insist = tf.insistOn?.pc as string | undefined;
+  const insistHere = Boolean(
+    insist &&
+    rows.some((r: any) => r.t.document.id === insist && r.side === "enemy" && !r.totalCover),
+  );
   const creatures = new Map<string, any>();
   const count = new Map<string, number>();
   const creatureSnaps: CreatureSnap[] = rows.map((r: any) => {
+    const id = r.t.document.id;
+    const untargetable =
+      id in noTarget
+        ? "you have been talked out of it, distracted or charmed"
+        : insistHere && r.side === "enemy" && id !== insist
+          ? "you are set on someone else"
+          : undefined;
     const n = (count.get(r.t.name) ?? 0) + 1;
     count.set(r.t.name, n);
     const name =
@@ -323,8 +344,12 @@ export function snapshot(
       distanceFt: r.ft,
       walkable: r.walkable,
       totalCover: r.totalCover || undefined,
+      blocked: !r.totalCover && r.blocked.length ? r.blocked : undefined,
       state: healthState(r.t.actor.system?.attributes?.hp),
       conditions: statusNames(r.t.actor),
+      untargetable,
+      insisted: insistHere && id === insist ? true : undefined,
+      feared: tf.afraidOf === id && actor.statuses?.has?.("frightened") ? true : undefined,
       size: tier.sizes ? sizeLabel(r.t.actor) || undefined : undefined,
       caster: tier.casters && r.side === "enemy" ? castsSpells(r.t.actor) || undefined : undefined,
     };
@@ -347,6 +372,10 @@ export function snapshot(
     activities: snaps,
     multiattack,
     creatures: creatureSnaps,
+    canHelp:
+      tier.items &&
+      creatureSnaps.some((c) => c.side === "ally") &&
+      creatureSnaps.some((c) => c.side === "enemy" && c.distanceFt <= 5 && !c.untargetable),
     morale:
       opts.yields === false
         ? { flee: false, surrender: false, mercy: false }

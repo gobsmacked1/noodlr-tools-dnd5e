@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.0
+
+- **In-combat skill actions, rebalanced.** The 0.4.0 versions could end a fight with one roll; they now
+  hinder an enemy for a turn instead. On their turn, a character trained in the skill rolls it against
+  10 + the creature's proficiency bonus + one of its ability modifiers:
+  - **Intimidate** (Intimidation vs CHA): Frightened until the end of its next turn; on a failure it
+    turns Hostile and Rages for a minute.
+  - **Persuade** (Persuasion vs WIS): it cannot target that character on its next turn; on a failure
+    it insists on targeting them for a minute.
+  - **Deceive** (Deception vs INT): Paralyzed until the end of its next turn; failure: Hostile + Rage.
+  - **Perform** (Performance vs CHA): Charmed until the end of its next turn; failure: it insists on
+    targeting the performer.
+  - **Ambush** (Stealth vs WIS): Restrained until the end of its next turn; failure: it insists.
+  - **Distract** (Sleight of Hand vs INT): it cannot target that character; failure: Hostile + Rage.
+  - A creature immune to the condition is unaffected. **Rage** gives advantage on Strength checks and
+    saves, +2 melee damage and resistance to bludgeoning, piercing and slashing for 10 rounds.
+- **The Help action**, as in the 2024 rules, one of three per use: help against an enemy within 5 ft
+  (the next attack on it has advantage), help an ally's next check with a skill you are proficient
+  in, or give first aid to a creature at 0 hit points within 5 ft (DC 10 Wisdom (Medicine) to
+  stabilize it). NPCs of child-like wits or better can help their allies against an enemy too.
+- NPCs no longer pick targets that Midi QoL would refuse for total cover with that particular weapon
+  or spell, and no longer swing at a target their walk left out of reach.
+- Every outcome is in Noodlr's action ledger with an Undo button; timed effects end on their own and
+  with the fight.
+
 ## 0.4.0
 
 - **Players can intimidate, persuade or deceive enemies in a fight.** On their own turn, a character

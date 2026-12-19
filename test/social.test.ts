@@ -1,27 +1,35 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { socialOutcome, type Target } from "../src/social";
+import { SOCIAL, socialDc, socialEffect } from "../src/social";
 
-const goblin: Target = { neverYields: false, tier: 4, injured: false, hasLanguage: true };
-
-test("intimidation frightens on a success and enrages on a bad failure", () => {
-  assert.equal(socialOutcome("intimidate", 0, goblin), "fear");
-  assert.equal(socialOutcome("intimidate", -4, goblin), "none");
-  assert.equal(socialOutcome("intimidate", -5, goblin), "rage");
-  // A beast without speech can still be scared off.
-  assert.equal(socialOutcome("intimidate", 3, { ...goblin, tier: 2, hasLanguage: false }), "fear");
+test("the DC is 10 + proficiency bonus + the named ability's modifier", () => {
+  assert.equal(socialDc(2, 1), 13);
+  assert.equal(socialDc(3, -1), 12);
+  assert.equal(socialDc(undefined as unknown as number, 0), 10);
 });
 
-test("persuasion and deception talk a creature away, or onto the party's side on a big margin", () => {
-  assert.equal(socialOutcome("persuade", 0, goblin), "flee");
-  assert.equal(socialOutcome("persuade", 9, goblin), "flee");
-  assert.equal(socialOutcome("persuade", 10, goblin), "join");
-  assert.equal(socialOutcome("deceive", 5, { ...goblin, injured: true }), "join");
-  assert.equal(socialOutcome("deceive", -1, goblin), "none");
+test("each action uses its own skill and DC ability", () => {
+  const table = Object.fromEntries(
+    Object.entries(SOCIAL).map(([k, v]) => [k, `${v.skill}/${v.dcAbility}`]),
+  );
+  assert.deepEqual(table, {
+    intimidate: "itm/cha",
+    persuade: "per/wis",
+    deceive: "dec/int",
+    perform: "prf/cha",
+    ambush: "ste/wis",
+    distract: "slt/int",
+  });
 });
 
-test("mindless, wordless or never-yielding creatures are beyond words", () => {
-  assert.equal(socialOutcome("persuade", 15, { ...goblin, tier: 2 }), "immune");
-  assert.equal(socialOutcome("deceive", 15, { ...goblin, hasLanguage: false }), "immune");
-  assert.equal(socialOutcome("intimidate", 15, { ...goblin, neverYields: true }), "immune");
+test("meeting the DC wins; below it, the action's failure applies", () => {
+  assert.deepEqual(socialEffect("intimidate", 13, 13), { kind: "condition", status: "frightened" });
+  assert.deepEqual(socialEffect("intimidate", 12, 13), { kind: "rage" });
+  assert.deepEqual(socialEffect("persuade", 15, 13), { kind: "noTarget" });
+  assert.deepEqual(socialEffect("persuade", 9, 13), { kind: "insist" });
+  assert.deepEqual(socialEffect("deceive", 20, 13), { kind: "condition", status: "paralyzed" });
+  assert.deepEqual(socialEffect("perform", 20, 13), { kind: "condition", status: "charmed" });
+  assert.deepEqual(socialEffect("ambush", 20, 13), { kind: "condition", status: "restrained" });
+  assert.deepEqual(socialEffect("ambush", 2, 13), { kind: "insist" });
+  assert.deepEqual(socialEffect("distract", 2, 13), { kind: "rage" });
 });

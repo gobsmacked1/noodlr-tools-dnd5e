@@ -75,6 +75,79 @@ test("what a mind notices about its foes shows in the menu", () => {
   assert.match(describeMenu(dull), /PT Wizard — enemy, 10 ft/);
 });
 
+test("the party's skill actions bind the NPC's choices in code", () => {
+  const two: NpcSnap = {
+    ...goblin,
+    creatures: [
+      {
+        ...goblin.creatures[0],
+        untargetable: "you have been talked out of it, distracted or charmed",
+      },
+      {
+        name: "PT Fighter",
+        uuid: "f",
+        side: "enemy",
+        distanceFt: 5,
+        state: "hurt",
+        conditions: [],
+        feared: true,
+      },
+    ],
+  };
+  assert.throws(
+    () => validateChoice({ action: { use: "a1", targets: ["PT Wizard"] } }, two),
+    /out of reach/,
+  );
+  assert.equal(
+    validateChoice({ action: { use: "a1", targets: ["PT Fighter"] } }, two).action.use,
+    "a1",
+  );
+  assert.throws(
+    () => validateChoice({ move: { toward: "PT Fighter" }, action: { use: "dodge" } }, two),
+    /too frightened/,
+  );
+  assert.match(describeMenu(two), /you will not target them/);
+  assert.match(describeMenu(two), /frightened of them/);
+});
+
+test("an NPC may Help only against an enemy within 5 feet", () => {
+  const helper: NpcSnap = {
+    ...goblin,
+    canHelp: true,
+    creatures: [
+      { ...goblin.creatures[0], distanceFt: 5 },
+      {
+        name: "Goblin Warrior",
+        uuid: "g",
+        side: "ally",
+        distanceFt: 10,
+        state: "unhurt",
+        conditions: [],
+      },
+    ],
+  };
+  assert.deepEqual(
+    validateChoice({ action: { use: "help", targets: ["PT Wizard"] } }, helper).action,
+    {
+      use: "help",
+      targets: ["PT Wizard"],
+    },
+  );
+  assert.throws(
+    () => validateChoice({ action: { use: "help", targets: ["Goblin Warrior"] } }, helper),
+    /enemy within 5 feet/,
+  );
+  assert.throws(
+    () =>
+      validateChoice(
+        { action: { use: "help", targets: ["PT Wizard"] } },
+        { ...helper, canHelp: false },
+      ),
+    /cannot help/,
+  );
+  assert.match(describeMenu(helper), /- help: feint at an enemy/);
+});
+
 test("rules lookups use the plain names of a creature's options", () => {
   assert.equal(baseName("Scimitar (Midi Attack)"), "Scimitar");
   assert.equal(baseName("Fire Bolt [cantrip]"), "Fire Bolt");

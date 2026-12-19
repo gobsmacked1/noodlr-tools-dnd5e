@@ -9,7 +9,7 @@ export const NPC_SYSTEM = `You play one creature's turn in a Dungeons & Dragons 
 - "say" is an optional short line the creature speaks aloud (a taunt, a threat, an order, a plea), or "". A creature without language snarls or cries out instead.
 Reply with one JSON object only:
 {"move": {"toward": "<creature>"} | {"away_from": "<creature>"} | null, "when": "before" | "after",
- "action": {"use": "<option key, multiattack, dash, dodge, hide, flee, surrender, mercy or none>", "targets": ["<creature>"], "attacks": [{"use": "<key>", "targets": ["<creature>"]}]},
+ "action": {"use": "<option key, multiattack, dash, dodge, hide, help, flee, surrender, mercy or none>", "targets": ["<creature>"], "attacks": [{"use": "<key>", "targets": ["<creature>"]}]},
  "bonus": {"use": "<bonus option key>", "targets": ["<creature>"]} | null,
  "say": "...", "reason": "one short sentence"}
 ("attacks" only for multiattack; "when" says whether the move comes before or after the action.)`;
