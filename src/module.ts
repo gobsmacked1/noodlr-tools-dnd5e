@@ -6,6 +6,7 @@ import { watchAggression } from "./aggression";
 import { watchReactionBanter } from "./banter";
 import { decideAmbushes, watchSceneActivation } from "./ambush";
 import { MODULE_ID, log, warn } from "./constants";
+import { forceDoorVerb, pickLockVerb, searchVerb, setDoorDcs, watchDoorDcs } from "./doors";
 import { clearTimed, watchExpiry } from "./effects";
 import { handleDealing, watchDealings, type DealingRequest } from "./dealings";
 import { helpVerb } from "./help";
@@ -65,7 +66,7 @@ Hooks.once("ready", () => {
   if (!registerOutcomes(api))
     log("noodlr 0.18.0 or later lets NPCs flee, surrender or show mercy (ledgered, with Undo)");
   if (api.verbs?.register) {
-    registerSocial(api, [helpVerb]);
+    registerSocial(api, [helpVerb, searchVerb, pickLockVerb, forceDoorVerb]);
     for (const v of [dealingVerb, hirelingEndVerb, hirelingRenewVerb]) api.verbs.register(v);
     watchDealings();
     watchHirelings();
@@ -85,6 +86,9 @@ Hooks.once("ready", () => {
   watchReactionBanter();
   watchNpcReactions();
   watchImpossibleMoves();
+  watchDoorDcs();
+  const here = (globalThis as any).canvas?.scene;
+  if (game.users?.activeGM?.isSelf && here?.active) void setDoorDcs(here).catch(() => undefined);
   watchSceneActivation();
   const mod = game.modules.get(MODULE_ID);
   if (mod)

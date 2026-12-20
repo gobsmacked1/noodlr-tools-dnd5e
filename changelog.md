@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.0
+
+- **Doors the party must work at.** Three new player actions, asked of Polly in plain words:
+  - **Search** — a Wisdom (Perception) check, or Intelligence (Investigation) if the player says so:
+    reveals the secret doors within 15 feet the character can see whose DC it meets. A failure
+    sounds exactly like an empty wall.
+  - **Pick Lock** — a Dexterity check with thieves' tools (the character must carry them) on a
+    locked door right next to them: unlocked on a success.
+  - **Force** — a Strength (Athletics) check on a locked door right next to them: it bursts open.
+
+  Each is ledgered with Undo; none during a fight.
+
+- **Every door's DC follows the scene.** When the active scene loads, each door gets DC 10 + the
+  higher of the scene's highest NPC challenge rating and its highest PC level (a level-3 party in a
+  CR 13 archmage's tower meets DC 23). With **Lock & Key** active its pick and break DCs are set the
+  same (they were −1, which it treats as impossible); with **Perceptive** active, secret doors are
+  made spottable with that DC as both passive and active spotting DC.
+
 ## 0.8.5
 
 - **Ammunition is not an attack.** An NPC's menu offered its Arrows item (a Midi "use") as an
