@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1
+
+- **The door DC is 10 + the highest proficiency bonus on the scene** (of any actor, PC or NPC). The
+  0.9.0 formula (10 + the highest CR or PC level) made high-level play impossible; proficiency bonus
+  grows slowly, as checks do. Doors are re-set when the active scene loads.
+
 ## 0.9.0
 
 - **Doors the party must work at.** Three new player actions, asked of Polly in plain words:

@@ -1,7 +1,7 @@
 // Doors the party must work at (user, 2026-12-20): secret doors are found, locked doors picked or
 // forced, by the player's own check against the scene's DC. The DC is the user's formula, set on every
-// door when the active scene loads: 10 + the higher of the scene's highest NPC challenge rating and
-// its highest PC level (a level-3 party in a CR 13 archmage's tower meets DC 23 locks).
+// door when the active scene loads: 10 + the highest proficiency bonus of any actor (PC or NPC) on
+// the scene. (A first formula, 10 + the highest CR or level, made high-level play impossible.)
 // Lock & Key and Perceptive, when active, get the same DCs in their own flags (their pick / break DCs,
 // their passive and active spotting DCs), so their own tools agree; without them the DC is ours.
 // The verbs are the user's sanctioned exception to "a verb never reads a die", as the combat skill
@@ -12,21 +12,16 @@ import { MODULE_ID, log } from "./constants";
 const D = () => (globalThis as any).CONST?.WALL_DOOR_TYPES ?? { NONE: 0, DOOR: 1, SECRET: 2 };
 const S = () => (globalThis as any).CONST?.WALL_DOOR_STATES ?? { CLOSED: 0, OPEN: 1, LOCKED: 2 };
 
-/** The user's formula: 10 + the higher of the highest CR and the highest PC level (at least 10). */
-export function dcFor(crs: number[], levels: number[]): number {
-  const top = Math.max(0, ...crs.filter(Number.isFinite), ...levels.filter(Number.isFinite));
-  return 10 + Math.floor(top);
+/** The user's formula: 10 + the highest proficiency bonus among the scene's actors. */
+export function dcFor(profs: number[]): number {
+  return 10 + Math.floor(Math.max(0, ...profs.filter(Number.isFinite)));
 }
 
 export function sceneDc(scene: any): number {
-  const tokens = [...(scene?.tokens ?? [])].filter((t: any) => t.actor);
   return dcFor(
-    tokens
-      .filter((t: any) => !t.actor.hasPlayerOwner && t.actor.type === "npc")
-      .map((t: any) => Number(t.actor.system?.details?.cr) || 0),
-    tokens
-      .filter((t: any) => t.actor.hasPlayerOwner)
-      .map((t: any) => Number(t.actor.system?.details?.level) || 0),
+    [...(scene?.tokens ?? [])]
+      .filter((t: any) => t.actor && ["character", "npc"].includes(t.actor.type))
+      .map((t: any) => Number(t.actor.system?.attributes?.prof) || 0),
   );
 }
 
