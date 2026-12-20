@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.4
+
+- **A dead NPC's turn passes at once.** A creature at 0 hit points, marked dead, or defeated in the
+  tracker was still offered its turn, and the NPC model was asked each round only to answer "I am
+  dead and cannot act". It now passes without a model call, like a stunned or paralyzed creature.
+
 ## 0.8.3
 
 - **Dealings need the PC right next to the NPC, seeing it, with no wall between.** Bribe, Parley,

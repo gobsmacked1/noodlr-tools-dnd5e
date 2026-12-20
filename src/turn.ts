@@ -69,9 +69,15 @@ export async function takeTurn(
     await fleeTurn(combatant.token, ctx.signal);
     return true;
   }
-  // Paralyzed, stunned and the like: the system says it can take no actions.
-  if (INCAPACITATED.some((s) => combatant.actor?.statuses?.has?.(s))) {
-    log(`${combatant.name}: cannot act this turn`);
+  // Paralyzed, stunned and the like: the system says it can take no actions. Dead or at 0 hit points
+  // too (the model was asked each round and answered "I am dead and cannot act").
+  const hp = combatant.actor?.system?.attributes?.hp;
+  const down =
+    combatant.isDefeated ||
+    combatant.actor?.statuses?.has?.("dead") ||
+    (Number(hp?.max) > 0 && Number(hp?.value) <= 0);
+  if (down || INCAPACITATED.some((s) => combatant.actor?.statuses?.has?.(s))) {
+    log(`${combatant.name}: cannot act this turn${down ? " (down)" : ""}`);
     return true;
   }
   await endOwnDodge(combatant.actor);
