@@ -232,6 +232,9 @@ export function snapshot(
       multiattack = plain(item.system?.description?.value, 300, names) || item.name;
       continue;
     }
+    // Ammunition is what a weapon fires, never an action of its own (the Goblin Boss "used" its
+    // Arrows item, a Midi utility, when Midi would not let it fire its two-handed Shortbow).
+    if (item.type === "consumable" && item.system?.type?.value === "ammo") continue;
     // A mind below tier 3 does not think to use what it carries.
     if (item.type === "consumable" && !tier.items) continue;
     const list = item.system?.activities?.contents ?? [...(item.system?.activities ?? [])];

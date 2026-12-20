@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.5
+
+- **Ammunition is not an attack.** An NPC's menu offered its Arrows item (a Midi "use") as an
+  action; the Goblin Boss, whose two-handed Shortbow Midi will not fire while it holds a shield,
+  "attacked" with an arrow instead. Ammunition items are left out.
+- **An NPC stopped by a wall stands on a square.** A walk Foundry cut short at a wall could end
+  between squares; it now settles on the nearest whole square on its own side of the wall.
+- **Impossible travel goes on the record.** On the hosted bot during a fight, any NPC move longer
+  than a dash (walk or fly speed, doubled) or ending beyond a wall is logged with who moved it and
+  how. noodlr-tools' own walks stop at walls; this finds what else moves creatures.
+
 ## 0.8.4
 
 - **A dead NPC's turn passes at once.** A creature at 0 hit points, marked dead, or defeated in the

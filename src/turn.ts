@@ -388,6 +388,32 @@ async function move(
     doc.move({ x: dest.x, y: dest.y }),
     new Promise((r) => setTimeout(r, 10_000)),
   ]);
+  await settleOnGrid(doc);
+}
+
+/**
+ * A walk Foundry stopped at a wall can end between squares (measured: 12.37, 19.37); settle on the
+ * nearest whole square on this side of the wall, as a creature on a grid would stand.
+ */
+async function settleOnGrid(doc: any): Promise<void> {
+  const g = Number(doc.parent?.grid?.size) || 100;
+  if (doc.x % g === 0 && doc.y % g === 0) return;
+  const backend = (CONFIG as any).Canvas?.polygonBackends?.move;
+  const here = { x: doc.x + (doc.width * g) / 2, y: doc.y + (doc.height * g) / 2 };
+  const cells = [Math.floor, Math.ceil]
+    .flatMap((fx) =>
+      [Math.floor, Math.ceil].map((fy) => ({ x: fx(doc.x / g) * g, y: fy(doc.y / g) * g })),
+    )
+    .sort((a, b) => Math.hypot(a.x - doc.x, a.y - doc.y) - Math.hypot(b.x - doc.x, b.y - doc.y));
+  const spot = cells.find(
+    (c) =>
+      !backend?.testCollision?.(
+        here,
+        { x: c.x + (doc.width * g) / 2, y: c.y + (doc.height * g) / 2 },
+        { type: "move", mode: "any" },
+      ),
+  );
+  if (spot) await doc.move({ x: spot.x, y: spot.y, action: "displace" }, { animate: false });
 }
 
 /**

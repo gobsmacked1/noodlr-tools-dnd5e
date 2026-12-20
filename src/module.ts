@@ -13,6 +13,7 @@ import { dealingVerb, hirelingEndVerb, hirelingRenewVerb, watchHirelings } from 
 import { forgetKnowledge } from "./knowledge";
 import { forgetLore } from "./lore";
 import { registerOutcomes } from "./outcomes";
+import { watchImpossibleMoves } from "./moves";
 import { watchNpcReactions } from "./reactions";
 import { registerSettings } from "./settings";
 import { registerSocial } from "./social";
@@ -83,6 +84,7 @@ Hooks.once("ready", () => {
   watchExpiry();
   watchReactionBanter();
   watchNpcReactions();
+  watchImpossibleMoves();
   watchSceneActivation();
   const mod = game.modules.get(MODULE_ID);
   if (mod)
