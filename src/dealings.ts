@@ -23,7 +23,7 @@ import {
 } from "./dealings-rules";
 import { neverYields } from "./morale";
 import { natureOf } from "./snapshot";
-import { speakerFor } from "./social";
+import { shownName, speakerFor } from "./social";
 import { npcModel } from "./settings";
 
 export const SOCKET = `module.${MODULE_ID}`;
@@ -63,13 +63,28 @@ export function hirelingOf(userId: string): any | null {
 const isLawful = (actor: any) =>
   /\blawful\b/i.test(String(actor?.system?.details?.alignment ?? ""));
 
+/**
+ * A creature one can deal with: an NPC actor, standing, not an Item Piles container (a chest once
+ * agreed to be hired and talked back).
+ */
+export function dealsAtAll(npc: any): boolean {
+  const actor = npc?.actor;
+  if (!actor || actor.hasPlayerOwner || actor.type !== "npc") return false;
+  if (npc.flags?.["item-piles"]?.data?.enabled || actor.flags?.["item-piles"]?.data?.enabled)
+    return false;
+  const hp = actor.system?.attributes?.hp;
+  if (actor.statuses?.has?.("dead") || (Number(hp?.max) > 0 && Number(hp?.value) <= 0))
+    return false;
+  return true;
+}
+
 /** What this PC may open on this NPC now, with the skills it is trained in for each. */
 export function openDealings(
   pc: any,
   npc: any,
   userId: string,
 ): { dealing: Dealing; skills: string[] }[] {
-  if (!pc?.actor || !npc?.actor || npc.actor.hasPlayerOwner) return [];
+  if (!pc?.actor || !dealsAtAll(npc)) return [];
   const now = Number(game.time?.worldTime) || 0;
   const trained = (k: string) => (Number(pc.actor.system?.skills?.[k]?.proficient) || 0) >= 1;
   const yields = !neverYields(natureOf(npc.actor));
@@ -290,14 +305,41 @@ export async function handleDealing(req: DealingRequest): Promise<void> {
   const user = game.users?.get(req.userId);
   const npc = await (globalThis as any).fromUuid(req.npc);
   const pc = await (globalThis as any).fromUuid(req.pc);
-  const refuse = (why: string) => log(`dealing from ${user?.name}: refused (${why})`);
+  // The player is told why, privately (a refusal that only reached the log looked like nothing
+  // happened); the log keeps the technical reason.
+  const refuse = async (why: string, tell?: string) => {
+    log(`dealing from ${user?.name}: refused (${why})`);
+    if (!user || !tell) return;
+    const gms = (game.users ?? []).filter((u: any) => u.isGM).map((u: any) => u.id);
+    await ChatMessage.create({
+      content: `<p>${esc(tell)}</p>`,
+      speaker: { alias: assistant() },
+      whisper: [...new Set([user.id, ...gms])],
+      flags: { noodlr: { dealing: true } },
+    });
+  };
   if (!user || !npc?.actor || !pc?.actor) return refuse("unknown user or tokens");
   if (!pc.actor.testUserPermission(user, "OWNER")) return refuse("not their character");
+  const who = shownName(npc);
+  if (!dealsAtAll(npc))
+    return refuse("not a creature to deal with", `There is no dealing with ${who}.`);
   if (npc.parent?.id !== pc.parent?.id || inCombat(npc.parent))
-    return refuse("not the same scene, or a fight is on");
-  if (gapFt(pc, npc) > TALK_FT) return refuse("too far apart");
+    return refuse("not the same scene, or a fight is on", "Not in the middle of a fight.");
+  if (gapFt(pc, npc) > TALK_FT)
+    return refuse(
+      "too far apart",
+      `${pc.name} is too far from ${who} to talk; get within ${TALK_FT} feet.`,
+    );
   const open = openDealings(pc, npc, user.id).find((o) => o.dealing === req.dealing);
-  if (!open || !open.skills.includes(req.skill)) return refuse("not open to them");
+  if (!open || !open.skills.includes(req.skill)) {
+    const hired = req.dealing === "recruit" ? hirelingOf(user.id) : null;
+    if (hired)
+      return refuse(
+        "already has a hireling",
+        `You already have a hireling (${shownName(hired)}). Let them go before hiring another.`,
+      );
+    return refuse("not open to them", `${who} won't deal with ${pc.name} that way again so soon.`);
+  }
 
   // Bribing the lawful: the dialog showed, but the answer is an insult.
   if (req.dealing === "bribe" && isLawful(npc.actor)) {

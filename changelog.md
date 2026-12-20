@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.2
+
+- **No dealing with a chest.** An Item Piles container (and any non-NPC actor, or a creature at 0
+  hit points) gets no handshake button and no dealing: a playtest hired the Staging Area's chest,
+  which agreed in character.
+- **A refused dealing says why.** The player is told privately (with the GMs): already has a
+  hireling (and which), too far to talk, not during a fight, or not again so soon. Before, the
+  refusal only reached the log, and from the table it looked as if nothing happened.
+
 ## 0.8.1
 
 - **A spell with a choice of effects no longer stalls the unattended table.** Casting Blindness/
