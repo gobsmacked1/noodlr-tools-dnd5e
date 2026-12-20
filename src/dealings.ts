@@ -23,11 +23,11 @@ import {
 } from "./dealings-rules";
 import { neverYields } from "./morale";
 import { natureOf } from "./snapshot";
+import { whyNotWithinReach } from "./reach";
 import { shownName, speakerFor } from "./social";
 import { npcModel } from "./settings";
 
 export const SOCKET = `module.${MODULE_ID}`;
-const TALK_FT = 30;
 const LABEL: Record<Dealing, string> = {
   bribe: "Bribe",
   parley: "Parley",
@@ -103,38 +103,69 @@ function inCombat(scene: any): boolean {
   return Boolean(game.combats?.some((c: any) => c.started && c.scene?.id === scene?.id));
 }
 
-function gapFt(a: any, b: any): number {
-  const g = Number(a.parent?.grid?.size) || 100;
-  const ft = Number(a.parent?.grid?.distance) || 5;
-  const ca = { x: a.x + (a.width * g) / 2, y: a.y + (a.height * g) / 2 };
-  const cb = { x: b.x + (b.width * g) / 2, y: b.y + (b.height * g) / 2 };
-  return (Math.hypot(ca.x - cb.x, ca.y - cb.y) / g) * ft;
+/** The player's own sight: Foundry shows this client the token only when its character sees it. */
+const playerSees = (_pc: any, npc: any) => Boolean(npc.object?.isVisible && !npc.hidden);
+
+/** The GM's check: noodlr's detection from the PC's side (walls, light, senses, stealth). */
+function gmPerceives(pc: any, npc: any): boolean {
+  const detects = game.modules.get("noodlr")?.api?.perception?.detects;
+  if (typeof detects === "function") return Boolean(detects(pc, npc));
+  return !npc.hidden;
+}
+
+const REACH_TEXT = {
+  apart: (pc: string, npc: string) => `${pc} must be right next to ${npc} to deal with them.`,
+  wall: (pc: string, npc: string) => `There is a wall between ${pc} and ${npc}.`,
+  unseen: (pc: string, npc: string) => `${pc} cannot see ${npc} from there.`,
+};
+
+/** The NPCs this PC could deal with right now, as this player sees them (a targeted one first). */
+function dealablesNear(pc: any): any[] {
+  const targeted = new Set([...(game.user?.targets ?? [])].map((t: any) => t.document?.id ?? t.id));
+  return [...(pc.parent?.tokens ?? [])]
+    .filter(
+      (t: any) =>
+        t.id !== pc.id &&
+        dealsAtAll(t) &&
+        whyNotWithinReach(pc, t, playerSees) === null &&
+        openDealings(pc, t, game.user!.id).length > 0,
+    )
+    .sort((a: any, b: any) => Number(targeted.has(b.id)) - Number(targeted.has(a.id)));
 }
 
 // --- the player's side -----------------------------------------------------------------------------
 
-/** The player's own character on this scene: their assigned character's token, else one they own. */
-function myToken(scene: any): any | null {
-  const tokens = [...(scene?.tokens ?? [])].filter(
-    (t: any) => t.actor?.isOwner && t.actor?.hasPlayerOwner,
-  );
-  return tokens.find((t: any) => t.actor?.id === game.user?.character?.id) ?? tokens[0] ?? null;
-}
-
 const notify = () => (globalThis as any).ui?.notifications;
 const esc = (s: unknown) => foundry.utils.escapeHTML(String(s ?? ""));
 
-async function openDialog(npc: any): Promise<void> {
-  const scene = npc.parent;
-  const pc = myToken(scene);
-  if (!pc) return void notify()?.warn("You have no character on this scene.");
+async function openDialog(pc: any): Promise<void> {
+  const scene = pc.parent;
   if (inCombat(scene)) return void notify()?.warn("Not during a fight.");
-  if (gapFt(pc, npc) > TALK_FT)
-    return void notify()?.warn(`${npc.name} is too far away to talk to.`);
+  const near = dealablesNear(pc);
+  if (!near.length)
+    return void notify()?.info(`There is nobody right next to ${pc.name} to deal with.`);
+  const DialogV2 = foundry.applications.api.DialogV2;
+  let npc = near[0];
+  if (near.length > 1) {
+    const list = near
+      .map(
+        (t: any, i: number) =>
+          `<label><input type="radio" name="who" value="${t.id}" ${i ? "" : "checked"}> ${esc(shownName(t))}</label>`,
+      )
+      .join("<br>");
+    const id: string | null = await DialogV2.prompt({
+      window: { title: `${pc.name}: deal with whom?` },
+      content: `<p>Who does ${esc(pc.name)} approach?</p>${list}`,
+      ok: { label: "Next", callback: (_e: any, b: any) => b.form.elements.who.value },
+      rejectClose: false,
+    }).catch(() => null);
+    if (!id) return;
+    npc = near.find((t: any) => t.id === id) ?? npc;
+  }
+  const npcName = shownName(npc);
   const open = openDealings(pc, npc, game.user!.id);
   if (!open.length)
-    return void notify()?.info(`${pc.name} has nothing to try with ${npc.name} now.`);
-  const DialogV2 = foundry.applications.api.DialogV2;
+    return void notify()?.info(`${pc.name} has nothing to try with ${npcName} now.`);
   const choices = open
     .flatMap((o) =>
       o.skills.map((s) => ({
@@ -148,7 +179,7 @@ async function openDialog(npc: any): Promise<void> {
     )
     .join("<br>");
   const pick: string | null = await DialogV2.prompt({
-    window: { title: `${pc.name} and ${npc.name}` },
+    window: { title: `${pc.name} and ${npcName}` },
     content: `<p>What does ${esc(pc.name)} try?</p>${choices}`,
     ok: { label: "Next", callback: (_e: any, b: any) => b.form.elements.pick.value },
     rejectClose: false,
@@ -162,8 +193,8 @@ async function openDialog(npc: any): Promise<void> {
     const have = totalCp(purse(pc.actor.system?.currency));
     const enough = pay(purse(pc.actor.system?.currency), fee) !== null;
     const ok = await DialogV2.confirm({
-      window: { title: `${LABEL[dealing]}: ${npc.name}` },
-      content: `<p>${esc(npc.name)} wants <strong>${coinText(fee)}</strong> for a day's service.</p><p>${esc(pc.name)} carries ${coinText(have)}.</p>${enough ? "" : "<p><strong>Not enough coin.</strong></p>"}`,
+      window: { title: `${LABEL[dealing]}: ${npcName}` },
+      content: `<p>${esc(npcName)} wants <strong>${coinText(fee)}</strong> for a day's service.</p><p>${esc(pc.name)} carries ${coinText(have)}.</p>${enough ? "" : "<p><strong>Not enough coin.</strong></p>"}`,
       yes: { label: enough ? "Pay" : "Cannot pay", default: true },
       no: { label: "Cancel" },
       rejectClose: false,
@@ -174,8 +205,8 @@ async function openDialog(npc: any): Promise<void> {
     dealing === "insight"
       ? ""
       : await DialogV2.prompt({
-          window: { title: `${LABEL[dealing]}: ${npc.name}` },
-          content: `<p>What do you ask of ${esc(npc.name)}? (50 words at most)</p><textarea name="req" rows="4" style="width:100%"></textarea>`,
+          window: { title: `${LABEL[dealing]}: ${npcName}` },
+          content: `<p>What do you ask of ${esc(npcName)}? (50 words at most)</p><textarea name="req" rows="4" style="width:100%"></textarea>`,
           ok: {
             label: "Roll",
             callback: (_e: any, b: any) => String(b.form.elements.req.value ?? ""),
@@ -202,26 +233,29 @@ async function openDialog(npc: any): Promise<void> {
     total,
     natural,
   });
-  notify()?.info(`${pc.name}'s ${LABEL[dealing].toLowerCase()} is in ${npc.name}'s hands now.`);
+  notify()?.info(`${pc.name}'s ${LABEL[dealing].toLowerCase()} is in ${npcName}'s hands now.`);
 }
 
-/** A button on an NPC token's HUD, for players with something they could try. */
+/**
+ * A button on the player's own token HUD (Foundry opens a token's HUD only for its owner or a GM, so
+ * it cannot sit on the NPC's): shown while some NPC stands right next to the character, seen, with
+ * no wall between them; it lists them, a targeted one first.
+ */
 export function watchTokenHud(): void {
   Hooks.on("renderTokenHUD", (hud: any, html: any) => {
     if (game.user?.isGM) return;
-    const npc = hud?.document ?? hud?.object?.document;
-    if (!npc?.actor || npc.actor.hasPlayerOwner || npc.hidden) return;
-    const pc = myToken(npc.parent);
-    if (!pc || inCombat(npc.parent) || !openDealings(pc, npc, game.user!.id).length) return;
+    const pc = hud?.document ?? hud?.object?.document;
+    if (!pc?.actor?.isOwner || !pc.actor.hasPlayerOwner || inCombat(pc.parent)) return;
+    if (!dealablesNear(pc).length) return;
     const root: HTMLElement | null = html instanceof HTMLElement ? html : (html?.[0] ?? null);
     const col = root?.querySelector(".col.right") ?? root?.querySelector(".right");
     if (!col) return;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "control-icon";
-    btn.dataset.tooltip = "Deal with this creature (bribe, parley, insight, recruit)";
+    btn.dataset.tooltip = "Deal with someone next to you (bribe, parley, insight, recruit)";
     btn.innerHTML = `<i class="fa-solid fa-handshake"></i>`;
-    btn.addEventListener("click", () => void openDialog(npc));
+    btn.addEventListener("click", () => void openDialog(pc));
     col.appendChild(btn);
   });
 }
@@ -325,11 +359,8 @@ export async function handleDealing(req: DealingRequest): Promise<void> {
     return refuse("not a creature to deal with", `There is no dealing with ${who}.`);
   if (npc.parent?.id !== pc.parent?.id || inCombat(npc.parent))
     return refuse("not the same scene, or a fight is on", "Not in the middle of a fight.");
-  if (gapFt(pc, npc) > TALK_FT)
-    return refuse(
-      "too far apart",
-      `${pc.name} is too far from ${who} to talk; get within ${TALK_FT} feet.`,
-    );
+  const far = whyNotWithinReach(pc, npc, gmPerceives);
+  if (far) return refuse(`out of reach (${far})`, REACH_TEXT[far](pc.name, who));
   const open = openDealings(pc, npc, user.id).find((o) => o.dealing === req.dealing);
   if (!open || !open.skills.includes(req.skill)) {
     const hired = req.dealing === "recruit" ? hirelingOf(user.id) : null;

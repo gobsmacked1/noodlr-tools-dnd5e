@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.3
+
+- **Dealings need the PC right next to the NPC, seeing it, with no wall between.** Bribe, Parley,
+  Insight and Recruit reached 30 feet, through walls. Now the two must stand on touching squares
+  (diagonals count), the PC must perceive the NPC (noodlr's detection: walls, light, senses,
+  stealth), and nothing that blocks walking may stand between them (a window, an invisible wall or
+  a closed door included). The GM's side checks again and tells the player what is missing.
+- **The handshake button is on the player's own token HUD.** Foundry opens a token's HUD only for
+  its owner or a GM, so the button on the NPC's HUD was never reachable by a player. Right-click
+  your own token: the handshake appears while someone you could deal with stands next to you, and
+  lists them (a targeted one first).
+- The player's dialogs use the name the player can see ("the creature" when the nameplate is
+  hidden), not the NPC's real name.
+
 ## 0.8.2
 
 - **No dealing with a chest.** An Item Piles container (and any non-NPC actor, or a creature at 0
