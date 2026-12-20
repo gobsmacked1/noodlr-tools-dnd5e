@@ -127,6 +127,17 @@ test("a creature behind total cover cannot be targeted at all, and the fallback 
   assert.equal(fallbackChoice(covered).action.use, "dash");
 });
 
+test("a wall that blocks one option is named on the creature and on the option", () => {
+  const a = boss.activities.find((x) => x.targeted)!;
+  const walled: NpcSnap = { ...boss, creatures: [{ ...boss.creatures[0], blocked: [a.key] }] };
+  const text = describeMenu(walled);
+  assert.ok(text.includes(`a wall blocks ${a.label} (${a.key}) at them`));
+  assert.ok(
+    text.includes(`${a.key}: ${a.label}`) &&
+      text.includes(`a wall blocks it at ${boss.creatures[0].name}`),
+  );
+});
+
 test("dash doubles the reach of a move", () => {
   assert.throws(
     () => validateChoice({ action: { use: "a1", targets: ["PT Wizard"] } }, boss),

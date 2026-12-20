@@ -157,6 +157,53 @@ function onBotDialog(app: any): void {
       pick?.click();
       return;
     }
+    if (/ChoiceDialog$/.test(name) && list.length) {
+      void chooseOnBot(app, name, title, list);
+      return;
+    }
     log(`unattended: a dialog nobody answers: ${name} "${title}" [${list.map(label).join(" / ")}]`);
   }, 800);
+}
+
+/**
+ * A choice Midi asks of the GM in the middle of an NPC's action (which effect of a spell with two,
+ * e.g. Blindness/Deafness): the NPC whose turn it is picks with the NPC model, else the first option.
+ */
+async function chooseOnBot(
+  app: any,
+  name: string,
+  title: string,
+  list: HTMLButtonElement[],
+): Promise<void> {
+  const options = list.map(label).filter((l) => !/^(cancel|close)$/i.test(l));
+  const who = game.combat?.combatant?.actor?.name ?? "the creature";
+  let pick: string | null;
+  try {
+    const reply: string = await game.modules.get("noodlr")?.api?.llm?.complete?.({
+      model: npcModel(),
+      messages: [
+        {
+          role: "system",
+          content:
+            'You decide for a creature in a D&D 5e (2024) fight. Pick the option that serves it best now. Reply with JSON only: {"choice": "<one option exactly as listed>"}.',
+        },
+        {
+          role: "user",
+          content: `${who} is using ${title}. Options:\n${options.map((o) => `- ${o}`).join("\n")}`,
+        },
+      ],
+      maxTokens: 200,
+      temperature: 0.4,
+      reasoning: { effort: "low" },
+      signal: AbortSignal.timeout(6000),
+    });
+    pick = pickReaction(reply, options);
+  } catch {
+    pick = null;
+  }
+  const chosen = pick ?? options[0];
+  const btn = list.find((b) => label(b) === chosen);
+  if (!app.rendered || !btn) return;
+  log(`unattended: ${name} "${title}" → ${chosen}${pick ? " (NPC model)" : " (first option)"}`);
+  btn.click();
 }

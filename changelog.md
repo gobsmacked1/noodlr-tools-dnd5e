@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.1
+
+- **A spell with a choice of effects no longer stalls the unattended table.** Casting Blindness/
+  Deafness, Midi QoL asks the GM which effect; on the hosted bot nobody answered, and the Goblin
+  Hexer's casting waited 40 seconds every time. The NPC whose turn it is now picks (NPC model, else
+  the first option).
+- **NPCs are told plainly where a wall blocks a shot.** The menu named a blocked option only by its
+  key ("a1"); the Hobgoblin Captain kept choosing a walled target and fell back to its careful
+  default five times in one fight. Now the creature's line names the weapon, and each attack lists
+  who a wall blocks it at.
+
 ## 0.8.0
 
 - **NPCs use their reactions when nobody is at the GM's seat.** With no human GM online, Midi QoL

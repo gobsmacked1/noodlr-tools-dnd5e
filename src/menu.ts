@@ -249,7 +249,14 @@ export function describeMenu(npc: NpcSnap): string {
       c.insisted ? "you insist on fighting them" : "",
       c.untargetable ? `you will not target them: ${c.untargetable}` : "",
       c.feared ? "you are frightened of them: you will not move closer" : "",
-      c.blocked?.length ? `behind total cover for ${c.blocked.join(", ")}` : "",
+      c.blocked?.length
+        ? `a wall blocks ${c.blocked
+            .map((k) => {
+              const a = npc.activities.find((x) => x.key === k);
+              return a ? `${a.label} (${k})` : k;
+            })
+            .join(", ")} at them: not a target for that from here`
+        : "",
     ]
       .filter(Boolean)
       .join(", ");
@@ -267,7 +274,13 @@ export function describeMenu(npc: NpcSnap): string {
           ? `, targets ${a.maxTargets || "any number of"} ${a.aims === "any" ? "creature" : a.aims}(s)`
           : "";
         const prof = a.proficient === false ? " (not proficient)" : "";
-        return `- ${a.key}: ${a.label}${prof}${range}${tgt}${a.note ? ` — ${a.note}` : ""}`;
+        const walled = a.targeted
+          ? npc.creatures
+              .filter((c) => !c.totalCover && c.blocked?.includes(a.key))
+              .map((c) => c.name)
+          : [];
+        const wall = walled.length ? ` — a wall blocks it at ${walled.join(", ")}` : "";
+        return `- ${a.key}: ${a.label}${prof}${range}${tgt}${a.note ? ` — ${a.note}` : ""}${wall}`;
       });
   const actions = list("action");
   lines.push("", "Actions (one per turn):", ...actions);
