@@ -22,6 +22,7 @@ import {
   setTokenFlag,
   turnHostile,
 } from "./effects";
+import { wallBetween } from "./reach";
 
 export type SocialKind = "intimidate" | "persuade" | "deceive" | "perform" | "ambush" | "distract";
 export type Effect =
@@ -150,10 +151,18 @@ export function combatantNamed(
 ): any {
   const api = game.modules.get("noodlr")?.api;
   const w = want.trim().toLowerCase();
+  // Perceived (sight, or another sense such as hearing through a wall) is not enough to act on a
+  // creature: nothing may stand between them — no wall, window, closed door (user, 2026-12-22).
   const pool = combat.combatants
     .map((c: any) => c.token)
     .filter(
-      (t: any) => t && t !== token && !t.hidden && keep(t) && api?.perception?.detects?.(token, t),
+      (t: any) =>
+        t &&
+        t !== token &&
+        !t.hidden &&
+        keep(t) &&
+        api?.perception?.detects?.(token, t) &&
+        !wallBetween(token, t),
     );
   // Polly may name a creature by the ref her briefing gave it (its token id), for one whose name
   // the player cannot see; it still has to be one this character perceives.

@@ -2,10 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parsePattern, wanderTarget } from "../src/idle";
 
-test("the pattern the model names, else stay", () => {
+test("the pattern the model names, else none (asked again later)", () => {
   assert.equal(parsePattern("patrol"), "patrol");
   assert.equal(parsePattern("It would Wander about."), "wander");
-  assert.equal(parsePattern("hmm"), "stay");
+  assert.equal(parsePattern("stay"), "stay");
+  assert.equal(parsePattern(""), null);
+  assert.equal(parsePattern("hmm"), null);
 });
 
 test("a wander target stays within the radius of home", () => {

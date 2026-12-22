@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.1
+
+- **No interaction through a wall.** An idle NPC greets or answers a character only when nothing
+  that blocks walking lies between them — a wall, a closed door, a window, an invisible wall — and
+  it perceives them (the rule the dealings already follow). A character had talked with an NPC still
+  behind a closed door: Vision 5e's hearing perceives through walls, and perceiving is not reaching.
+  The combat skill actions (Intimidate, Persuade, Deceive, Perform, Ambush, Distract) and Help follow
+  the same rule.
+- **NPCs really choose how they pass the time.** 0.10.0 gave the choice too few tokens, the model's
+  reasoning used them up, and every NPC fell back to "stay". It now has room to answer, a blank
+  answer is asked again later instead of being kept, and choices kept by 0.10.0 are asked again.
+
 ## 0.10.0
 
 - **NPCs have a life between fights** (setting "NPC idle life", on by default). Outside combat, on

@@ -12,7 +12,7 @@
 import { describePc, knowsLanguage } from "./banter";
 import { MODULE_ID, SETTINGS, log } from "./constants";
 import { loreParagraph, loreWithin } from "./lore";
-import { nearestFree } from "./reach";
+import { nearestFree, wallBetween } from "./reach";
 import { npcModel } from "./settings";
 import { shownName, speakerFor } from "./social";
 
@@ -26,12 +26,12 @@ const SPEAK_GAP_MS = 20_000;
 
 export const idleOn = (): boolean => Boolean(game.settings.get(MODULE_ID, SETTINGS.npcIdle));
 
-/** The pattern a model reply names, or "stay". */
-export function parsePattern(reply: string): Pattern {
+/** The pattern a model reply names, or null when it names none (an empty reply is asked again). */
+export function parsePattern(reply: string): Pattern | null {
   const m = String(reply ?? "")
     .toLowerCase()
     .match(/\b(stay|wander|patrol)\b/);
-  return (m?.[1] as Pattern) ?? "stay";
+  return (m?.[1] as Pattern) ?? null;
 }
 
 /** A wander target: a square within `radius` of home, picked by `rand` (0..1). */
@@ -70,9 +70,20 @@ function npcsOf(scene: any): any[] {
 const pcsOf = (scene: any) =>
   [...(scene?.tokens ?? [])].filter((t: any) => t.actor?.hasPlayerOwner && !t.hidden);
 
-function perceives(npc: any, pc: any): boolean {
+/**
+ * Whether an NPC and a PC can interact at all (user, 2026-12-22): nothing that blocks walking between
+ * them — a wall, a closed door, a window, an invisible wall — and the NPC perceives the PC. A PC once
+ * talked with an NPC still behind a closed door.
+ */
+function canInteract(npc: any, pc: any): boolean {
+  if (wallBetween(npc, pc)) return false;
   const detects = api()?.perception?.detects;
-  return typeof detects === "function" ? Boolean(detects(npc, pc)) : true;
+  if (typeof detects !== "function") return true;
+  try {
+    return Boolean(detects(npc, pc));
+  } catch {
+    return false;
+  }
 }
 
 function sketch(npc: any): string {
@@ -172,7 +183,7 @@ function addressee(pc: any, text: string): any | null {
   const t = text.toLowerCase();
   const near = npcsOf(scene)
     .filter((n: any) => Number(n.disposition) !== -1 && !concealed(n.actor))
-    .filter((n: any) => squaresBetween(n, pc, g) <= NOTICE_SQUARES && perceives(n, pc))
+    .filter((n: any) => squaresBetween(n, pc, g) <= NOTICE_SQUARES && canInteract(n, pc))
     .sort((a: any, b: any) => squaresBetween(a, pc, g) - squaresBetween(b, pc, g));
   const named = near.find((n: any) => {
     const shown = shownName(n).toLowerCase();
@@ -189,17 +200,28 @@ function pcOfUser(scene: any, userId: string): any | null {
 
 // --- the pattern and the walks -------------------------------------------------------------------
 
+const askedAt = new Map<string, number>();
+
 async function patternOf(npc: any): Promise<{ pattern: Pattern; home: { x: number; y: number } }> {
   const kept = npc.getFlag(MODULE_ID, "idle");
-  if (kept?.pattern && kept?.home) return kept;
+  if (kept?.v === 2 && kept?.pattern && kept?.home) return kept;
+  const home = kept?.home ?? { x: npc.x, y: npc.y };
+  // One question per creature per five minutes; until it is answered, the creature stays.
+  if (Date.now() - (askedAt.get(npc.id) ?? 0) < 5 * 60_000) return { pattern: "stay", home };
+  askedAt.set(npc.id, Date.now());
   const reply = await ask(
     'You decide how a creature passes the time when nothing is happening. Reply with one word: "stay" (it keeps its post or rests: a guard at a door, a shopkeeper, a statue-still sentinel, a sleeping beast), "wander" (it ambles about: animals, idlers, the curious) or "patrol" (it walks a beat: watchmen, soldiers on duty, a hunting predator).',
     sketch(npc),
-    20,
+    300,
   );
-  const idle = { pattern: parsePattern(reply), home: { x: npc.x, y: npc.y } };
+  const pattern = parsePattern(reply);
+  if (!pattern) {
+    log(`idle: no pattern for ${npc.name} yet (the model named none)`);
+    return { pattern: "stay", home };
+  }
+  const idle = { v: 2, pattern, home };
   await npc.setFlag(MODULE_ID, "idle", idle);
-  log(`idle: ${npc.name} will ${idle.pattern}`);
+  log(`idle: ${npc.name} will ${pattern}`);
   return idle;
 }
 
@@ -254,7 +276,7 @@ async function tick(): Promise<void> {
           return (
             squaresBetween(npc, p, g) <= NOTICE_SQUARES &&
             now - (noticed.get(key) ?? 0) > NOTICE_AGAIN_MS &&
-            perceives(npc, p)
+            canInteract(npc, p)
           );
         });
         if (pc) {
