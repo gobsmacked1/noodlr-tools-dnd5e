@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.0
+
+- **A party controller for exploring** (`api.party`), built from roguelike techniques rather than a
+  model choosing every step: in a player's own client, for their own token (or a token named by id
+  on a GM client), it remembers what the character has seen, and the leader's step is — a creature
+  newly in view (and in line of sight) stops the party; else it walks toward the best goal, an
+  unexplored edge or the near side of a closed door, by steps and by progress toward a heading,
+  routing around walls with no corner cutting and never leaving the scene; at a door it reports the
+  door; with nothing left to explore it walks to an unsearched stretch of wall for a search. A
+  follower walks to its marching place on the leader's trail. The party knows who picks locks
+  (thieves' tools, best Dexterity), forces doors (Athletics), searches (Perception) and talks
+  (Persuasion). Nothing runs on its own: the playtest harness drives it today; hirelings,
+  companions and "follow the leader" for players are to come.
+
 ## 0.10.1
 
 - **No interaction through a wall.** An idle NPC greets or answers a character only when nothing
