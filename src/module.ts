@@ -15,6 +15,16 @@ import { forgetKnowledge } from "./knowledge";
 import { forgetLore } from "./lore";
 import { registerOutcomes } from "./outcomes";
 import { watchIdle } from "./idle";
+import { partyRoles } from "./party/roles";
+import {
+  doorState,
+  followTrail,
+  goTo,
+  leaderStep,
+  memberFacts,
+  resetParty,
+  skipDoor,
+} from "./party/runtime";
 import { watchImpossibleMoves } from "./moves";
 import { watchNpcReactions } from "./reactions";
 import { registerSettings } from "./settings";
@@ -103,5 +113,19 @@ Hooks.once("ready", () => {
       decideAmbushes: () => decideAmbushes(),
       /** For tests on a GM client: what the dealings dialog sends once the player has rolled. */
       dealing: (req: DealingRequest) => handleDealing({ ...req, type: "dealing" }),
+      /**
+       * The party controller, in a player's own client for their own token: the leader's step
+       * (contact / door / walk / search / done), a follower's step along the leader's trail, and who
+       * in the party picks, forces, searches and talks.
+       */
+      party: {
+        leaderStep,
+        followTrail,
+        goTo,
+        doorState,
+        skipDoor,
+        reset: resetParty,
+        roles: (tokenIds: string[]) => partyRoles(memberFacts(tokenIds)),
+      },
     };
 });
