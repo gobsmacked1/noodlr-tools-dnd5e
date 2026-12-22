@@ -14,6 +14,7 @@ import { dealingVerb, hirelingEndVerb, hirelingRenewVerb, watchHirelings } from 
 import { forgetKnowledge } from "./knowledge";
 import { forgetLore } from "./lore";
 import { registerOutcomes } from "./outcomes";
+import { watchIdle } from "./idle";
 import { watchImpossibleMoves } from "./moves";
 import { watchNpcReactions } from "./reactions";
 import { registerSettings } from "./settings";
@@ -87,6 +88,7 @@ Hooks.once("ready", () => {
   watchNpcReactions();
   watchImpossibleMoves();
   watchDoorDcs();
+  watchIdle();
   // The first canvasReady of a session fires before `ready`, and right after `ready` this client may
   // not yet count as the active GM: set the active scene's door DCs a few seconds in.
   setTimeout(() => {

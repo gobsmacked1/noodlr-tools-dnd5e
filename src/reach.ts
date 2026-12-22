@@ -30,6 +30,62 @@ export function cellsTouch(a: Box, b: Box, gridSize: number): boolean {
   return gapX < 0.01 && gapY < 0.01;
 }
 
+/** Whether two footprints overlap (pixels; touching edges do not). */
+export function overlaps(a: Box, b: Box, gridSize: number): boolean {
+  const g = gridSize || 100;
+  const aw = (Number(a.width) || 1) * g;
+  const ah = (Number(a.height) || 1) * g;
+  const bw = (Number(b.width) || 1) * g;
+  const bh = (Number(b.height) || 1) * g;
+  return a.x < b.x + bw - 1 && b.x < a.x + aw - 1 && a.y < b.y + bh - 1 && b.y < a.y + ah - 1;
+}
+
+/**
+ * RAW movement (user, 2026-12-20): a move may pass through an ally's space but never ends in an
+ * occupied one. The nearest square to `want` (within three squares) where `doc` would stand on no one
+ * (hidden creatures included) and that it can walk to in a straight line, or null.
+ */
+export function nearestFree(
+  doc: any,
+  want: { x: number; y: number },
+): { x: number; y: number } | null {
+  const scene = doc.parent;
+  const g = Number(scene?.grid?.size) || 100;
+  const others = [...(scene?.tokens ?? [])].filter((t: any) => t.id !== doc.id);
+  const box = (p: { x: number; y: number }) => ({
+    x: p.x,
+    y: p.y,
+    width: doc.width,
+    height: doc.height,
+  });
+  const free = (p: { x: number; y: number }) => !others.some((t: any) => overlaps(box(p), t, g));
+  const backend = (CONFIG as any).Canvas?.polygonBackends?.move;
+  const here = centre(doc);
+  const reachable = (p: { x: number; y: number }) =>
+    !backend?.testCollision?.(
+      here,
+      { x: p.x + ((Number(doc.width) || 1) * g) / 2, y: p.y + ((Number(doc.height) || 1) * g) / 2 },
+      { type: "move", mode: "any" },
+    );
+  const rect = scene?.dimensions?.sceneRect;
+  const inside = (p: { x: number; y: number }) =>
+    !rect ||
+    (p.x >= rect.x && p.y >= rect.y && p.x < rect.x + rect.width && p.y < rect.y + rect.height);
+  const cands: { x: number; y: number }[] = [];
+  for (let r = 0; r <= 3; r++)
+    for (let dx = -r; dx <= r; dx++)
+      for (let dy = -r; dy <= r; dy++)
+        if (Math.max(Math.abs(dx), Math.abs(dy)) === r)
+          cands.push({ x: want.x + dx * g, y: want.y + dy * g });
+  return (
+    cands
+      .filter((p) => inside(p) && free(p) && reachable(p))
+      .sort(
+        (a, b) => Math.hypot(a.x - want.x, a.y - want.y) - Math.hypot(b.x - want.x, b.y - want.y),
+      )[0] ?? null
+  );
+}
+
 function centre(t: any): { x: number; y: number } {
   const g = Number(t.parent?.grid?.size) || 100;
   return { x: t.x + ((Number(t.width) || 1) * g) / 2, y: t.y + ((Number(t.height) || 1) * g) / 2 };

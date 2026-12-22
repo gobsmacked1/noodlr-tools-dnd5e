@@ -41,6 +41,14 @@ export function registerSettings(): void {
     type: Boolean,
     default: true,
   });
+  game.settings.register(MODULE_ID, SETTINGS.npcIdle, {
+    name: "NOODLR_TOOLS.Settings.NpcIdle.Name",
+    hint: "NOODLR_TOOLS.Settings.NpcIdle.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+  });
   game.settings.register(MODULE_ID, SETTINGS.ambushLaunch, {
     scope: "world",
     config: false,

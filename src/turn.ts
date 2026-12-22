@@ -12,6 +12,7 @@ import { loreFor, loreParagraph, loreWithin } from "./lore";
 import { describeMenu, fallbackChoice, validateChoice, type Choice, type Use } from "./menu";
 import { runOutcome } from "./outcomes";
 import { NPC_SYSTEM, npcTurnPrompt, parseReply } from "./prompt";
+import { nearestFree } from "./reach";
 import { moraleOn, npcModel, npcTurnsOn } from "./settings";
 import { natureOf, snapshot, type Snapshot } from "./snapshot";
 import { tierInfo } from "./tiers";
@@ -380,10 +381,13 @@ async function move(
   if (Math.abs(travel) < g / 2) return;
   const w = doc.width * g;
   const h = doc.height * g;
-  const dest = doc.getSnappedPosition({
+  const want = doc.getSnappedPosition({
     x: from.x + (dx / dist) * travel - w / 2,
     y: from.y + (dy / dist) * travel - h / 2,
   });
+  // Never end on another creature's square (RAW): the nearest free one, else stay.
+  const dest = nearestFree(doc, want);
+  if (!dest) return;
   await Promise.race([
     doc.move({ x: dest.x, y: dest.y }),
     new Promise((r) => setTimeout(r, 10_000)),
@@ -397,7 +401,13 @@ async function move(
  */
 async function settleOnGrid(doc: any): Promise<void> {
   const g = Number(doc.parent?.grid?.size) || 100;
-  if (doc.x % g === 0 && doc.y % g === 0) return;
+  if (doc.x % g === 0 && doc.y % g === 0) {
+    // Stopped on a whole square that someone else stands on: step to the nearest free one.
+    const free = nearestFree(doc, { x: doc.x, y: doc.y });
+    if (free && (free.x !== doc.x || free.y !== doc.y))
+      await doc.move({ x: free.x, y: free.y, action: "displace" }, { animate: false });
+    return;
+  }
   const backend = (CONFIG as any).Canvas?.polygonBackends?.move;
   const here = { x: doc.x + (doc.width * g) / 2, y: doc.y + (doc.height * g) / 2 };
   const cells = [Math.floor, Math.ceil]

@@ -1,6 +1,25 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cellsTouch } from "../src/reach";
+import { cellsTouch, overlaps } from "../src/reach";
+
+test("footprints overlap only when they share a square", () => {
+  assert.equal(
+    overlaps({ x: 100, y: 100, width: 1, height: 1 }, { x: 100, y: 100, width: 1, height: 1 }, 100),
+    true,
+  );
+  assert.equal(
+    overlaps({ x: 100, y: 100, width: 1, height: 1 }, { x: 200, y: 100, width: 1, height: 1 }, 100),
+    false,
+  );
+  assert.equal(
+    overlaps({ x: 200, y: 200, width: 1, height: 1 }, { x: 100, y: 100, width: 2, height: 2 }, 100),
+    true,
+  );
+  assert.equal(
+    overlaps({ x: 300, y: 200, width: 1, height: 1 }, { x: 100, y: 100, width: 2, height: 2 }, 100),
+    false,
+  );
+});
 
 const at = (cx: number, cy: number, size = 1) => ({
   x: cx * 100,

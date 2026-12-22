@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.10.0
+
+- **NPCs have a life between fights** (setting "NPC idle life", on by default). Outside combat, on
+  the active scene, attended or not:
+  - each NPC stays at its post, wanders or patrols as its description suggests (the NPC model
+    chooses once; kept on the token), walking within six squares of where it started, walls and
+    doors applying, drifting back home;
+  - a friendly or neutral NPC that first notices a character near it may greet or eye them;
+  - when a character speaks to it — an in-character line, or a hail asked of the game master — the
+    NPC answers for itself, in character, from its sheet, its GM notes and what it perceives, posted
+    as its token and spoken in its voice. Emulated players had taken the friendly NPCs for statues.
+
+  Hiding creatures keep still and silent; hostiles are left to combat entry. Needs noodlr 0.18.7
+  so the unattended GM does not answer the same line as well.
+
+- **No move ends on an occupied square.** NPC moves in combat and idle walks stop on the nearest
+  free square instead (passing through an ally on the way is allowed, as the rules have it).
+
 ## 0.9.2
 
 - **Door DCs are set even on a fresh world load.** The first `canvasReady` of a session comes before

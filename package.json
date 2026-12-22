@@ -1,6 +1,6 @@
 {
   "name": "noodlr-tools-dnd5e",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "private": true,
   "type": "module",
   "description": "Optional companion to noodlr for D&D 5e: model-driven NPC turns through Midi QoL.",
