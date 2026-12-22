@@ -157,7 +157,13 @@ async function walkPath(doc: any, f: Frame, path: Cell[], max: number): Promise<
   );
 }
 
+/** A started combat on this scene: exploring stops (moves are turns now). */
+function fightOn(scene: any): boolean {
+  return Boolean(game.combats?.some((c: any) => c.started && c.scene?.id === scene?.id));
+}
+
 export type StepResult =
+  | { kind: "fight" }
   | {
       kind: "contact";
       creatures: { id: string; name: string; disposition: number; squares: number }[];
@@ -184,6 +190,7 @@ export async function leaderStep(
   const doc = myToken(opts.tokenId);
   const scene = C()?.scene;
   if (!doc || !scene) return { kind: "error", reason: "no token of mine on this scene" };
+  if (fightOn(scene)) return { kind: "fight" };
   const f = frame(scene);
   const grid = gridOf(scene);
   const me = cellOf(f, doc);
@@ -311,7 +318,7 @@ export async function followTrail(
 ): Promise<number> {
   const doc = myToken(tokenId);
   const scene = C()?.scene;
-  if (!doc || !scene || !leaderTrail.length) return 0;
+  if (!doc || !scene || !leaderTrail.length || fightOn(scene)) return 0;
   const f = frame(scene);
   const grid = gridOf(scene);
   const target = marchingSlots(leaderTrail, slot).at(-1)!;
@@ -323,7 +330,7 @@ export async function followTrail(
 export async function goTo(cell: Cell, tokenId?: string): Promise<number> {
   const doc = myToken(tokenId);
   const scene = C()?.scene;
-  if (!doc || !scene) return 0;
+  if (!doc || !scene || fightOn(scene)) return 0;
   const f = frame(scene);
   const path = route(gridOf(scene), cellOf(f, doc), cell);
   return path ? walkPath(doc, f, path, 30) : 0;

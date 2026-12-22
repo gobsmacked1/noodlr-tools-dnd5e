@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.1
+
+- **The party stops exploring when a fight starts.** The controller's steps (leader, followers,
+  stepping up to a door) do nothing while a combat is under way on the scene: a follower's walk had
+  landed just as the fight began and met "It's not your turn!" five times.
+
 ## 0.11.0
 
 - **A party controller for exploring** (`api.party`), built from roguelike techniques rather than a
