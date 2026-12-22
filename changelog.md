@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.2
+
+- **Door DCs are set even on a fresh world load.** The first `canvasReady` of a session comes before
+  noodlr-tools is ready, and right after that the GM may not yet count as the active GM; the DCs are
+  now set a few seconds in as well, and a failure is logged instead of passing silently.
+
 ## 0.9.1
 
 - **The door DC is 10 + the highest proficiency bonus on the scene** (of any actor, PC or NPC). The

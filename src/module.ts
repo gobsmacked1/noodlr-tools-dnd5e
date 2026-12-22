@@ -87,8 +87,13 @@ Hooks.once("ready", () => {
   watchNpcReactions();
   watchImpossibleMoves();
   watchDoorDcs();
-  const here = (globalThis as any).canvas?.scene;
-  if (game.users?.activeGM?.isSelf && here?.active) void setDoorDcs(here).catch(() => undefined);
+  // The first canvasReady of a session fires before `ready`, and right after `ready` this client may
+  // not yet count as the active GM: set the active scene's door DCs a few seconds in.
+  setTimeout(() => {
+    const here = (globalThis as any).canvas?.scene;
+    if (game.users?.activeGM?.isSelf && here?.active)
+      void setDoorDcs(here).catch((err) => warn("doors: could not set DCs:", err));
+  }, 5000);
   watchSceneActivation();
   const mod = game.modules.get(MODULE_ID);
   if (mod)
