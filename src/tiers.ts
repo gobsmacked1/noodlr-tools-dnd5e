@@ -90,3 +90,14 @@ export function tierInfo(tier: number): Tier {
     insightPcs: t >= 4 ? t - 3 : 0,
   };
 }
+
+/** Conditions that keep a creature from running anywhere. */
+export const HELD = [
+  "restrained",
+  "grappled",
+  "paralyzed",
+  "stunned",
+  "unconscious",
+  "incapacitated",
+  "petrified",
+];

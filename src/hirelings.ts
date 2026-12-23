@@ -22,6 +22,7 @@ import {
   type Tier,
 } from "./dealings-rules";
 import { SOCKET, cooldownKey, hirelingOf } from "./dealings";
+import { heldByFight } from "./fight";
 
 type UndoOp = Record<string, unknown>;
 const DAY = 86_400;
@@ -173,7 +174,7 @@ function hirelings(): any[] {
 /** After an employer's move out of combat, the hireling walks to within two squares of them. */
 async function follow(moved: any, movement: any): Promise<void> {
   const scene = moved.parent;
-  if (game.combats?.some((c: any) => c.started && c.scene?.id === scene?.id)) return;
+  if (heldByFight(moved)) return;
   const g = Number(scene.grid?.size) || 100;
   // While the hook runs the document still holds the start of the move; where it got to is the last
   // waypoint it passed.
@@ -181,7 +182,7 @@ async function follow(moved: any, movement: any): Promise<void> {
   const at = { x: Number(end.x ?? moved.x), y: Number(end.y ?? moved.y) };
   for (const t of scene.tokens ?? []) {
     const h = t.getFlag?.(MODULE_ID, "hireling");
-    if (!h || h.employerActor !== moved.actor?.id || t.id === moved.id) continue;
+    if (!h || h.employerActor !== moved.actor?.id || t.id === moved.id || heldByFight(t)) continue;
     const dx = t.x - at.x;
     const dy = t.y - at.y;
     const squares = Math.hypot(dx, dy) / g;

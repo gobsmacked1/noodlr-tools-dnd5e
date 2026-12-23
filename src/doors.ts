@@ -7,6 +7,7 @@
 // The verbs are the user's sanctioned exception to "a verb never reads a die", as the combat skill
 // actions are: the roll is the player's, the verb compares it with the DC and opens the way.
 
+import { heldByFight } from "./fight";
 import { MODULE_ID, log } from "./constants";
 
 const D = () => (globalThis as any).CONST?.WALL_DOOR_TYPES ?? { NONE: 0, DOOR: 1, SECRET: 2 };
@@ -84,10 +85,6 @@ function actingToken(ctx: any): any {
   return tok;
 }
 
-function inFight(scene: any): boolean {
-  return Boolean(game.combats?.some((c: any) => c.started && c.scene?.id === scene?.id));
-}
-
 function centreOf(t: any): { x: number; y: number } {
   const g = Number(t.parent?.grid?.size) || 100;
   return { x: t.x + ((Number(t.width) || 1) * g) / 2, y: t.y + ((Number(t.height) || 1) * g) / 2 };
@@ -149,7 +146,8 @@ const common = {
       description: "which of your characters, if you play several",
     },
   ],
-  available: (ctx: any) => Boolean(ctx.scene) && !inFight(ctx.scene),
+  // Someone outside a fight may have a door in the way of helping: each verb checks its own user.
+  available: (ctx: any) => Boolean(ctx.scene),
 };
 
 export const searchVerb = {
@@ -163,7 +161,7 @@ export const searchVerb = {
   ],
   async execute(args: Record<string, unknown>, ctx: any) {
     const tok = actingToken(ctx);
-    if (inFight(tok.parent)) refuse("Not during a fight.");
+    if (heldByFight(tok)) refuse("Not during a fight.");
     const skill = /invest/i.test(String(args.skill ?? "")) ? "inv" : "prc";
     const total = await rolled(await tok.actor.rollSkill({ skill }, { configure: false }));
     const found = doorsNear(tok, 3, (w) => w.door === D().SECRET).filter((w) => total >= doorDc(w));
@@ -200,7 +198,7 @@ export const pickLockVerb = {
     "Pick the lock of a locked door right next to your character: a Dexterity check with thieves' tools (the character must carry them).",
   async execute(_args: Record<string, unknown>, ctx: any) {
     const tok = actingToken(ctx);
-    if (inFight(tok.parent)) refuse("Not during a fight.");
+    if (heldByFight(tok)) refuse("Not during a fight.");
     const door = lockedDoorFor(tok);
     const tools = tok.actor.items.find(
       (i: any) => i.type === "tool" && i.system?.type?.baseItem === "thief",
@@ -235,7 +233,7 @@ export const forceDoorVerb = {
     "Force a locked door right next to your character: a Strength (Athletics) check. On a success the door bursts open, noisily.",
   async execute(_args: Record<string, unknown>, ctx: any) {
     const tok = actingToken(ctx);
-    if (inFight(tok.parent)) refuse("Not during a fight.");
+    if (heldByFight(tok)) refuse("Not during a fight.");
     const door = lockedDoorFor(tok);
     const total = await rolled(await tok.actor.rollSkill({ skill: "ath" }, { configure: false }));
     const dc = doorDc(door);

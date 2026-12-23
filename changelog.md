@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0
+
+- **Hostile creatures outside a fight come running** while no GM is online: one that hears it (120 feet)
+  dashes towards it every six seconds, until it comes into the fight's area and rolls initiative.
+  Creatures lying in wait stay hidden. Needs noodlr 0.19.0.
+- **Neutral creatures caught in a fight keep out of it**: on their turn they back away.
+- Characters outside a fight can search for, unlock and force doors on their way to it.
+
 ## 0.12.3
 
 - **Creatures step over the fallen.** With a character down in a doorway, everyone who wanted past him

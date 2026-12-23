@@ -27,6 +27,7 @@ import {
   skipDoor,
 } from "./party/runtime";
 import { watchImpossibleMoves } from "./moves";
+import { watchRally } from "./rally";
 import { watchNpcReactions } from "./reactions";
 import { registerSettings } from "./settings";
 import { registerSocial } from "./social";
@@ -100,6 +101,7 @@ Hooks.once("ready", () => {
   watchImpossibleMoves();
   watchDoorDcs();
   watchIdle();
+  watchRally();
   // The first canvasReady of a session fires before `ready`, and right after `ready` this client may
   // not yet count as the active GM: set the active scene's door DCs a few seconds in.
   setTimeout(() => {

@@ -16,21 +16,10 @@ import { walkAway, walkToStrike } from "./party/battle";
 import { nearestFree, stands } from "./reach";
 import { moraleOn, npcModel, npcTurnsOn } from "./settings";
 import { natureOf, snapshot, type Snapshot } from "./snapshot";
-import { tierInfo } from "./tiers";
+import { HELD, tierInfo } from "./tiers";
 
 /** Conditions under which a creature can take no actions at all. */
 const INCAPACITATED = ["incapacitated", "paralyzed", "stunned", "unconscious", "petrified"];
-
-/** Conditions that keep a creature from running anywhere. */
-const HELD = [
-  "restrained",
-  "grappled",
-  "paralyzed",
-  "stunned",
-  "unconscious",
-  "incapacitated",
-  "petrified",
-];
 
 /** What a creature carries and knows, by name: its rules lookups start from these. */
 function sheetNames(actor: any): string[] {
@@ -83,6 +72,10 @@ export async function takeTurn(
     return true;
   }
   await endOwnDodge(combatant.actor);
+  if (Number(combatant.token?.disposition) === 0) {
+    await standAside(combat, combatant.token);
+    return true;
+  }
   const yields = moraleOn() && Boolean(api?.verbs?.run);
   const snap = snapshot(combatant, perceives, { partyStoodDown: partyStoodDown(combat), yields });
   if (!snap) return false;
@@ -163,6 +156,24 @@ export async function takeTurn(
     `${snap.npc.name}: turn played in ${Date.now() - decided} ms${ctx.signal.aborted ? " (cut short)" : ""}`,
   );
   return true;
+}
+
+/** How close a neutral bystander lets the fighting come before it backs off. */
+const ASIDE_FT = 20;
+
+/**
+ * A neutral creature caught in a fight's area has a turn but no side: it backs away from whoever is
+ * near and leaves it at that. No model call: there is nothing for it to decide.
+ */
+async function standAside(combat: any, doc: any): Promise<void> {
+  const near = [...(combat.combatants ?? [])]
+    .map((c: any) => c.token)
+    .filter((t: any) => t?.actor && t.id !== doc.id && Number(t.disposition) !== 0)
+    .sort((a: any, b: any) => gapFt(doc, a) - gapFt(doc, b))[0];
+  const stuck = HELD.some((s) => doc.actor?.statuses?.has?.(s));
+  if (near && !stuck && gapFt(doc, near) <= ASIDE_FT)
+    await walkAway(doc, near, Number(doc.actor?.system?.attributes?.movement?.walk) || 30);
+  log(`${doc.name}: keeps out of the fight`);
 }
 
 /** The longest the model may take to choose, retry included; the rest of the turn is for acting. */

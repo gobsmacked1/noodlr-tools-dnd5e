@@ -48,7 +48,8 @@ export function wanderTarget(
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const api = () => game.modules.get("noodlr")?.api;
-const concealed = (a: any) => ["hiding", "hidden", "invisible"].some((s) => a?.statuses?.has?.(s));
+export const concealed = (a: any): boolean =>
+  ["hiding", "hidden", "invisible"].some((s) => a?.statuses?.has?.(s));
 const squaresBetween = (a: any, b: any, g: number) =>
   Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) / g;
 
@@ -56,7 +57,7 @@ function inFight(scene: any): boolean {
   return Boolean(game.combats?.some((c: any) => c.started && c.scene?.id === scene?.id));
 }
 
-function npcsOf(scene: any): any[] {
+export function npcsOf(scene: any): any[] {
   return [...(scene?.tokens ?? [])].filter((t: any) => {
     const a = t.actor;
     if (!a || a.type !== "npc" || a.hasPlayerOwner || t.hidden) return false;
