@@ -6,5 +6,6 @@ export {
   leaderStep,
   memberFacts,
   resetParty,
+  skipDoor,
 } from "../src/party/runtime";
 export { partyRoles } from "../src/party/roles";

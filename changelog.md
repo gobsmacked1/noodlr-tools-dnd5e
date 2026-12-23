@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.2
+
+- **The party's leader no longer paces.** A square beside a wall whose centre never comes into a
+  clear line of sight stayed "unexplored" for ever, so the leader walked back and forth between two
+  of them. A square one can step into now counts as known, and an edge already walked to is not a
+  goal again, even when someone else is standing on it. The leader also counts as having reached a
+  door from the next square when the one in front of it is taken.
+
 ## 0.11.1
 
 - **The party stops exploring when a fight starts.** The controller's steps (leader, followers,

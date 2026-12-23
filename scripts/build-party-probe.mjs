@@ -1,7 +1,8 @@
 // Writes a playtest probe that walks the party controller on the live world without installing it:
 //   node scripts/build-party-probe.mjs <out.js> [steps]
 // As the GM: the Fighter leads (by token id), the other PCs follow; up to `steps` leader steps, no
-// door is opened (a door ends the walk); every token is put back where it started.
+// door is opened (each is reported and skipped), ending when only wall searches are left; it lists the
+// squares stopped on more than once (pacing); every token is put back where it started.
 
 import { build } from "esbuild";
 import { writeFileSync } from "node:fs";
@@ -27,6 +28,7 @@ ${result.outputFiles[0].text}
   const homes = pcs.map((t) => ({ t, x: t.x, y: t.y }));
   const log = [];
   const at = (t) => \`\${t.name} @\${Math.round(t.x / g)},\${Math.round(t.y / g)}\`;
+  const visits = {};
   NoodlrParty.resetParty();
   log.push("roles: " + JSON.stringify(Object.fromEntries(Object.entries(NoodlrParty.partyRoles(NoodlrParty.memberFacts(pcs.map((t) => t.id)))).map(([k, v]) => [k, v?.name ?? null]))));
   try {
@@ -40,11 +42,14 @@ ${result.outputFiles[0].text}
           const s = await NoodlrParty.followTrail(r.trail, k + 1, rest[k].id);
           log.push(\`   \${at(rest[k])} (\${s} squares)\`);
         }
-      if (r.kind === "door" || r.kind === "done" || r.kind === "error") break;
+      if (r.kind === "walk") visits[at(lead)] = (visits[at(lead)] ?? 0) + 1;
+      if (r.kind === "door") NoodlrParty.skipDoor(r.wallId);
+      if (["search", "done", "error", "fight"].includes(r.kind)) break;
     }
   } finally {
     for (const h of homes) if (h.t.x !== h.x || h.t.y !== h.y) await h.t.move({ x: h.x, y: h.y, action: "displace" }, { animate: false });
   }
+  log.push("squares stopped on more than once: " + (Object.entries(visits).filter(([, n]) => n > 1).map(([k, n]) => k + " x" + n).join(", ") || "none"));
   log.push("back: " + homes.every((h) => h.t.x === h.x && h.t.y === h.y));
   return log;
 }

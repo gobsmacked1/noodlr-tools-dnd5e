@@ -6,7 +6,7 @@
 // nothing left → an unsearched stretch of wall toward the heading ("search"); else "done".
 // A follower's step: walk to its marching place on the leader's trail.
 
-import { nearestFree } from "../reach";
+import { nearestFree, overlaps } from "../reach";
 import { type Heading, marchingSlots } from "./explore";
 import { type Cell, type Grid, distances, key, neighbours, route } from "./grid";
 
@@ -78,6 +78,8 @@ const seen = new Map<string, Set<string>>();
 const met = new Set<string>();
 const searched = new Set<string>();
 const skipped = new Set<string>();
+/** Frontier cells already walked to (or as near as someone standing there allowed): not goals again. */
+const tried = new Set<string>();
 
 function look(scene: any, doc: any): Set<string> {
   const f = frame(scene);
@@ -157,6 +159,13 @@ async function walkPath(doc: any, f: Frame, path: Cell[], max: number): Promise<
   );
 }
 
+/** Whether another token stands on this cell. */
+function occupied(scene: any, f: Frame, c: Cell, exceptId: string): boolean {
+  const p = topLeft(f, c);
+  const box = { x: p.x, y: p.y, width: 1, height: 1 };
+  return [...(scene.tokens ?? [])].some((t: any) => t.id !== exceptId && overlaps(box, t, f.g));
+}
+
 /** A started combat on this scene: exploring stops (moves are turns now). */
 function fightOn(scene: any): boolean {
   return Boolean(game.combats?.some((c: any) => c.started && c.scene?.id === scene?.id));
@@ -196,6 +205,11 @@ export async function leaderStep(
   const me = cellOf(f, doc);
   if (!trail.length || key(trail.at(-1)!) !== key(me)) trail.push(me);
   const view = look(scene, doc);
+  // A square one can step into is known from here, whether or not its centre is in a clear line of
+  // sight: otherwise two squares beside a wall stay "unexplored" for ever and the leader paces
+  // between them (2026-12-22).
+  for (const n of neighbours(grid, me)) view.add(key(n));
+  tried.add(key(me));
 
   // A creature newly in view stops the party: shown on this client and in an unbroken line of sight
   // (a GM client shows every token; nothing is "in view" through a wall).
@@ -237,7 +251,7 @@ export async function leaderStep(
     if (!view.has(k)) continue;
     const [i, j] = k.split(",").map(Number);
     const c = { i, j };
-    if (key(c) === key(me)) continue;
+    if (tried.has(k)) continue;
     if (neighbours(grid, c).some((n) => !view.has(key(n))))
       goals.push({ cell: c, score: (reach.get(k) ?? 0) - pull * progress(c) });
   }
@@ -256,7 +270,13 @@ export async function leaderStep(
   goals.sort((a, b) => a.score - b.score);
   const best = goals[0];
   if (best) {
-    if (best.door && key(best.cell) === key(me)) {
+    // At the door, or right beside its square when someone else stands on it.
+    const atDoor =
+      key(best.cell) === key(me) ||
+      (Math.max(Math.abs(best.cell.i - me.i), Math.abs(best.cell.j - me.j)) <= 1 &&
+        !grid.blocked(me, best.cell) &&
+        occupied(scene, f, best.cell, doc.id));
+    if (best.door && atDoor) {
       return {
         kind: "door",
         wallId: best.door.id,
@@ -267,7 +287,10 @@ export async function leaderStep(
     }
     const path = route(grid, me, best.cell);
     if (path) {
-      const squares = await walkPath(doc, f, path, opts.maxSteps ?? 6);
+      const most = opts.maxSteps ?? 6;
+      const squares = await walkPath(doc, f, path, most);
+      // Walked as far as this goal goes (or not at all): someone may stand on it, so do not come back.
+      if (!best.door && (path.length - 1 <= most || !squares)) tried.add(key(best.cell));
       const now = cellOf(f, doc);
       if (key(trail.at(-1)!) !== key(now)) trail.push(now);
       if (squares) return { kind: "walk", squares, to: now, trail: [...trail] };
@@ -377,5 +400,6 @@ export function resetParty(): void {
   met.clear();
   searched.clear();
   skipped.clear();
+  tried.clear();
   trail.length = 0;
 }
