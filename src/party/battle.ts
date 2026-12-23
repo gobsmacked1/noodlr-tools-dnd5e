@@ -46,7 +46,7 @@ function tokensBlock(): boolean {
 }
 
 /** The ground around a creature: where it can walk, and where it may stop. Null off the canvas. */
-export function groundOf(doc: any): Ground | null {
+export function groundOf(doc: any, horizon = HORIZON): Ground | null {
   const scene = doc?.parent;
   const canvas = (globalThis as any).canvas;
   if (!scene || canvas?.scene?.id !== scene.id) return null;
@@ -116,7 +116,7 @@ export function groundOf(doc: any): Ground | null {
     ft,
     centre,
     stand: (c) => onMap(c) && !on(others, c),
-    field: fieldFrom(grid, start, HORIZON, (c) => (outside || onMap(c)) && !barred(c)),
+    field: fieldFrom(grid, start, horizon, (c) => (outside || onMap(c)) && !barred(c)),
   };
 }
 
@@ -198,6 +198,51 @@ export async function walkAway(doc: any, other: any, speedFt: number): Promise<n
   const budget = Math.floor(speedFt / gr.ft);
   const target = bestWithin(gr.field, budget, gr.stand, (c) => -feet(gr, c, other));
   return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand));
+}
+
+/** Whether a creature of `w` by `h` squares standing on `c` touches the edge of the map. */
+export function atEdge(
+  c: Cell,
+  w: number,
+  h: number,
+  g: number,
+  r: { x: number; y: number; width: number; height: number },
+): boolean {
+  return (
+    c.i * g <= r.x + 1 ||
+    c.j * g <= r.y + 1 ||
+    (c.i + w) * g >= r.x + r.width - 1 ||
+    (c.j + h) * g >= r.y + r.height - 1
+  );
+}
+
+/** Far enough to find the way off any map a fight is on. */
+const WAY_OUT = 200;
+
+/**
+ * The way off the map: the walk to the nearest square at its edge, around walls and enemies, or null
+ * when there is none (shut in, or cut off). Creatures used to run straight at the nearest edge and
+ * stop at the first wall, and the fight went on around them.
+ */
+function wayOut(doc: any): { gr: Ground; path: Cell[] } | null {
+  const gr = groundOf(doc, WAY_OUT);
+  if (!gr) return null;
+  const s = doc.parent;
+  const r = s.dimensions?.sceneRect ?? { x: 0, y: 0, width: s.width, height: s.height };
+  const { w, h } = size(doc);
+  const at = nearestGood(gr.field, gr.stand, (c) => atEdge(c, w, h, gr.g, r));
+  return at ? { gr, path: wayTo(gr.field, at.cell) } : null;
+}
+
+export const canGetAway = (doc: any): boolean => wayOut(doc) !== null;
+
+/** Run for the edge: the feet still to go after this walk (0 = there), or null with no way out. */
+export async function runForEdge(doc: any, speedFt: number): Promise<number | null> {
+  const out = wayOut(doc);
+  if (!out) return null;
+  const { gr, path } = out;
+  const walked = await walk(gr, cut(path, Math.floor(speedFt / gr.ft), gr.stand));
+  return Math.max(0, (path.length - 1) * gr.ft - walked);
 }
 
 /** The same for a player's own token, or a token named by id, from another client's script. */

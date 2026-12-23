@@ -12,8 +12,8 @@ import { loreFor, loreParagraph, loreWithin } from "./lore";
 import { describeMenu, fallbackChoice, validateChoice, type Choice, type Use } from "./menu";
 import { runOutcome } from "./outcomes";
 import { NPC_SYSTEM, npcTurnPrompt, parseReply } from "./prompt";
-import { walkAway, walkToStrike } from "./party/battle";
-import { nearestFree, stands } from "./reach";
+import { canGetAway, runForEdge, walkAway, walkToStrike } from "./party/battle";
+import { nearestFree, stands, wallBetween } from "./reach";
 import { moraleOn, npcModel, npcTurnsOn } from "./settings";
 import { natureOf, snapshot, type Snapshot } from "./snapshot";
 import { HELD, tierInfo } from "./tiers";
@@ -57,8 +57,9 @@ export async function takeTurn(
     return true;
   }
   if (flags.fleeing) {
-    await fleeTurn(combatant.token, ctx.signal);
-    return true;
+    if (await fleeTurn(combatant.token, ctx.signal)) return true;
+    log(`${combatant.name}: has no way out and stops running`);
+    await combatant.token.unsetFlag(MODULE_ID, "fleeing");
   }
   // Paralyzed, stunned and the like: the system says it can take no actions. Dead or at 0 hit points
   // too (the model was asked each round and answered "I am dead and cannot act").
@@ -76,9 +77,17 @@ export async function takeTurn(
     await standAside(combat, combatant.token);
     return true;
   }
-  const yields = moraleOn() && Boolean(api?.verbs?.run);
-  const snap = snapshot(combatant, perceives, { partyStoodDown: partyStoodDown(combat), yields });
+  // Fleeing, yielding and mercy are between the party and its enemies: a friend that "spared" the
+  // party would take its gear.
+  const yields =
+    moraleOn() && Boolean(api?.verbs?.run) && Number(combatant.token?.disposition) === -1;
+  const snap = snapshot(combatant, perceives, {
+    partyStoodDown: partyStoodDown(combat) && facesParty(combat, combatant.token, perceives),
+    yields,
+  });
   if (!snap) return false;
+  // Running is a choice only for a creature that can get off the map.
+  if (snap.npc.morale?.flee && !canGetAway(combatant.token)) snap.npc.morale.flee = false;
 
   const started = Date.now();
   const scope = `combat:${combat?.id}`;
@@ -158,12 +167,44 @@ export async function takeTurn(
   return true;
 }
 
+/**
+ * Whether it stands face to face with every character still standing. A party out of sight has not
+ * stood down: goblins "spared" and robbed people in the next room (2026-12-23).
+ */
+function facesParty(combat: any, doc: any, perceives: (a: any, b: any) => boolean): boolean {
+  return [...(combat?.combatants ?? [])]
+    .filter((c: any) => c.actor?.hasPlayerOwner && c.token)
+    .filter((c: any) => Number(c.actor.system?.attributes?.hp?.value) > 0)
+    .every((c: any) => !wallBetween(doc, c.token) && perceives(doc, c.token));
+}
+
+/** The nearest creature of the other side in the fight, seen or not: where the fighting is. */
+function nearestFoe(doc: any): any | null {
+  const combat = game.combats?.find((c: any) =>
+    c.combatants.some((x: any) => x.tokenId === doc.id),
+  );
+  const standing = (t: any) => Number(t.actor.system?.attributes?.hp?.value) > 0;
+  return (
+    [...(combat?.combatants ?? [])]
+      .map((c: any) => c.token)
+      .filter((t: any) => t?.actor && Number(t.disposition) * Number(doc.disposition) < 0)
+      .filter(standing)
+      .sort((a: any, b: any) => gapFt(doc, a) - gapFt(doc, b))[0] ?? null
+  );
+}
+
+async function takeDodge(actor: any): Promise<void> {
+  await actor.toggleStatusEffect("dodging", { active: true });
+  await actor.setFlag(MODULE_ID, DODGE_FLAG, true);
+}
+
 /** How close a neutral bystander lets the fighting come before it backs off. */
 const ASIDE_FT = 20;
 
 /**
  * A neutral creature caught in a fight's area has a turn but no side: it backs away from whoever is
- * near and leaves it at that. No model call: there is nothing for it to decide.
+ * near, or guards itself when someone stands right next to it: turning its back there got the Guard
+ * bitten (2026-12-23). No model call: there is nothing for it to decide.
  */
 async function standAside(combat: any, doc: any): Promise<void> {
   const near = [...(combat.combatants ?? [])]
@@ -171,7 +212,9 @@ async function standAside(combat: any, doc: any): Promise<void> {
     .filter((t: any) => t?.actor && t.id !== doc.id && Number(t.disposition) !== 0)
     .sort((a: any, b: any) => gapFt(doc, a) - gapFt(doc, b))[0];
   const stuck = HELD.some((s) => doc.actor?.statuses?.has?.(s));
-  if (near && !stuck && gapFt(doc, near) <= ASIDE_FT)
+  const gap = near ? gapFt(doc, near) : Infinity;
+  if (gap <= 5) await takeDodge(doc.actor);
+  else if (near && !stuck && gap <= ASIDE_FT)
     await walkAway(doc, near, Number(doc.actor?.system?.attributes?.movement?.walk) || 30);
   log(`${doc.name}: keeps out of the fight`);
 }
@@ -278,6 +321,15 @@ async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): Promise
   if (mark && toWalk > 0 && !(c.move?.when === "before" && c.move.toward === mark))
     await step("closing in", () => go({ toward: mark, when: "before" }));
   else if (c.move?.when === "before") await step("moving", () => go(c.move!));
+  // A dash with nobody in view had nowhere to go: it makes for the fighting it hears.
+  const foe =
+    c.action.use === "dash" && !c.move && !snap.npc.creatures.some((x) => x.side === "enemy")
+      ? nearestFoe(snap.token)
+      : null;
+  if (foe)
+    await step("closing in", () =>
+      walkToStrike(snap.token, foe, { rangeFt: 5, melee: true, speedFt: speed }),
+    );
   await step("its action", () => act(c.action, snap));
   if (c.bonus) await step("its bonus action", () => act(c.bonus!, snap));
   if (c.move?.when === "after") await step("moving", () => go(c.move!));
@@ -287,8 +339,7 @@ async function act(u: Use, snap: Snapshot): Promise<void> {
   const actor = snap.token.actor;
   if (u.use === "none" || u.use === "dash") return;
   if (u.use === "dodge") {
-    await actor.toggleStatusEffect("dodging", { active: true });
-    await actor.setFlag(MODULE_ID, DODGE_FLAG, true);
+    await takeDodge(actor);
     return;
   }
   if (u.use === "help") {
@@ -436,63 +487,23 @@ async function settleOnGrid(doc: any): Promise<void> {
 }
 
 /**
- * A fleeing creature's turn: a dash toward the nearest edge of the scene it can walk straight to (no
- * attack), and if it ends within a square of the edge, it escapes (npc_flee_escape). A creature that
- * is held stays where it is.
+ * A fleeing creature's turn: a dash along the way to the nearest edge of the map (no attack); there, it
+ * escapes (npc_flee_escape). A creature that is held stays where it is. False when it has no way out
+ * any more: it is cornered, and has to choose something else.
  */
-async function fleeTurn(doc: any, signal: AbortSignal): Promise<void> {
+async function fleeTurn(doc: any, signal: AbortSignal): Promise<boolean> {
   const actor = doc.actor;
   if (HELD.some((s) => actor?.statuses?.has?.(s))) {
     log(`${doc.name}: tries to flee but cannot move`);
-    return;
+    return true;
   }
-  const scene = doc.parent;
-  const g = Number(scene.grid?.size) || 100;
-  const gridFt = Number(scene.grid?.distance) || 5;
-  const rect = scene.dimensions?.sceneRect ?? {
-    x: 0,
-    y: 0,
-    width: scene.width,
-    height: scene.height,
-  };
-  const center = (x: number, y: number) => ({
-    x: x + (doc.width * g) / 2,
-    y: y + (doc.height * g) / 2,
-  });
-  const from = center(doc._source.x, doc._source.y);
-  const edgeGap = (p: { x: number; y: number }) =>
-    Math.min(p.x - rect.x, rect.x + rect.width - p.x, p.y - rect.y, rect.y + rect.height - p.y);
-  const candidates = [
-    { x: rect.x + g / 2, y: from.y },
-    { x: rect.x + rect.width - g / 2, y: from.y },
-    { x: from.x, y: rect.y + g / 2 },
-    { x: from.x, y: rect.y + rect.height - g / 2 },
-  ].sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y));
-  const blocked = (p: { x: number; y: number }) =>
-    Boolean(
-      CONFIG.Canvas?.polygonBackends?.move?.testCollision?.(from, p, { type: "move", mode: "any" }),
-    );
-  const goal = candidates.find((p) => !blocked(p)) ?? candidates[0];
-  if (edgeGap(from) > g) {
-    const speedFt = (Number(actor?.system?.attributes?.movement?.walk) || 30) * 2;
-    const speedPx = (speedFt / gridFt) * g;
-    const dx = goal.x - from.x;
-    const dy = goal.y - from.y;
-    const dist = Math.hypot(dx, dy) || 1;
-    const travel = Math.min(dist, speedPx);
-    const dest = doc.getSnappedPosition({
-      x: from.x + (dx / dist) * travel - (doc.width * g) / 2,
-      y: from.y + (dy / dist) * travel - (doc.height * g) / 2,
-    });
-    if (signal.aborted) return;
-    await Promise.race([
-      doc.move({ x: dest.x, y: dest.y }),
-      new Promise((r) => setTimeout(r, 10_000)),
-    ]);
-  }
-  const now = center(doc._source.x, doc._source.y);
-  if (edgeGap(now) <= g) await runOutcome("npc_flee_escape", doc);
-  else log(`${doc.name}: runs for the edge (${Math.round((edgeGap(now) / g) * gridFt)} ft to go)`);
+  if (signal.aborted) return true;
+  const speedFt = (Number(actor?.system?.attributes?.movement?.walk) || 30) * 2;
+  const left = await runForEdge(doc, speedFt);
+  if (left === null) return false;
+  if (left === 0) await runOutcome("npc_flee_escape", doc);
+  else log(`${doc.name}: runs for the edge (${left} ft to go)`);
+  return true;
 }
 
 /** Dodge lasts until the start of the creature's next turn: lift the one this module set. */

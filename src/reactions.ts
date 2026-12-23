@@ -195,6 +195,15 @@ async function chooseOnBot(
   // A yes/no prompt names whose it is ("Goblin Hexer | Opportunity Attack"), often not whose turn it is.
   const [owner, about] = title.includes(" | ") ? title.split(" | ") : [null, title];
   const who = owner ?? game.combat?.combatant?.actor?.name ?? "the creature";
+  // A neutral creature is not in the fight: it does not lash out at whoever passes (the Giant Badger
+  // went for the party, 2026-12-23).
+  const mine = game.combat?.combatants?.find?.((c: any) => owner && c.name === owner)?.token;
+  if (mine && Number(mine.disposition) === 0) {
+    const no = list.find((b) => /^no$/i.test(label(b)));
+    log(`unattended: ${name} "${title}" → No (it keeps out of the fight)`);
+    no?.click();
+    return;
+  }
   fillRequired(app);
   let pick: string | null;
   try {

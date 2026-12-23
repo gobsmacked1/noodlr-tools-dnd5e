@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.13.1
+
+- **Fleeing creatures find the way out.** They walk around walls and enemies to the nearest edge of the
+  map instead of running into the first wall. One with no way out is not offered flight, and one that
+  gets cut off stops running and chooses again: it fights, or surrenders.
+- **Mercy needs the party in view.** A creature spares the party only when it stands face to face with
+  every character still on their feet; goblins had "spared" and robbed people in the next room.
+- **Only hostile creatures flee, surrender or show mercy**; a friendly one can no longer "spare" the
+  party it is fighting for.
+- **Neutral creatures** guard themselves when someone stands next to them instead of turning their
+  back, and do not make opportunity attacks.
+- A creature that dashes with nobody in view makes for the fighting instead of standing still.
+
 ## 0.13.0
 
 - **Hostile creatures outside a fight come running** while no GM is online: one that hears it (120 feet)

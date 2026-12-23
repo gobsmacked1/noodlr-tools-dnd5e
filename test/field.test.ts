@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bestWithin, cut, fieldFrom, nearestGood, wayTo } from "../src/party/field";
+import { atEdge } from "../src/party/battle";
 import { type Cell, type Grid, key } from "../src/party/grid";
 
 // A wall between columns 4 and 5, open only at row 2 (a doorway).
@@ -30,6 +31,16 @@ test("an ally in the doorway can be passed but not stood on; an enemy there bars
   assert.deepEqual(cut(wayTo(ally, at(3, 2)), 3, free).at(-1), at(3, 2), "or walks past them");
   const foe = fieldFrom(doorway, at(6, 2), 40, free);
   assert.equal(foe.steps.has(key(at(3, 2))), false);
+});
+
+test("the edge of the map is where a creature's space touches it", () => {
+  const r = { x: 1000, y: 800, width: 4000, height: 3000 };
+  assert.equal(atEdge(at(10, 20), 1, 1, 100, r), true, "west");
+  assert.equal(atEdge(at(11, 20), 1, 1, 100, r), false);
+  assert.equal(atEdge(at(49, 20), 1, 1, 100, r), true, "east");
+  assert.equal(atEdge(at(48, 20), 2, 2, 100, r), true, "east, two squares wide");
+  assert.equal(atEdge(at(30, 8), 1, 1, 100, r), true, "north");
+  assert.equal(atEdge(at(30, 37), 1, 1, 100, r), true, "south");
 });
 
 test("already in reach is no walk; no way there is null", () => {

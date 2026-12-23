@@ -25,14 +25,20 @@ export function watchImpossibleMoves(): void {
     const scene = doc.parent;
     const g = Number(scene?.grid?.size) || 100;
     const half = { x: ((Number(doc.width) || 1) * g) / 2, y: ((Number(doc.height) || 1) * g) / 2 };
-    const ft = feet(scene, from, end);
+    // Along the way it walked: around a corner the straight line from start to end crosses the wall.
+    const way = [from, ...(movement?.passed?.waypoints ?? [])].map((w: any) => ({
+      x: Number(w.x ?? from.x),
+      y: Number(w.y ?? from.y),
+    }));
+    const legs = way.slice(1).map((b, i) => [way[i], b] as const);
+    const ft = legs.reduce((n, [a, b]) => n + feet(scene, a, b), 0);
     const speed = Number(actor.system?.attributes?.movement?.walk) || 30;
     const fly = Number(actor.system?.attributes?.movement?.fly) || 0;
     const most = Math.max(speed, fly) * 2;
-    const walled = Boolean(
+    const walled = legs.some(([a, b]) =>
       (CONFIG as any).Canvas?.polygonBackends?.move?.testCollision?.(
-        { x: from.x + half.x, y: from.y + half.y },
-        { x: end.x + half.x, y: end.y + half.y },
+        { x: a.x + half.x, y: a.y + half.y },
+        { x: b.x + half.x, y: b.y + half.y },
         { type: "move", mode: "any" },
       ),
     );
