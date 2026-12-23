@@ -8,6 +8,7 @@
 // For players it is a player verb (Polly), ledgered; NPCs use the attack form from their menu.
 
 import { helpAgainst, helpCheck, stabilize } from "./effects";
+import { stands } from "./reach";
 import { actionTaken, combatantNamed, markAction, refuse, shownName } from "./social";
 
 export const FIRST_AID_DC = 10;
@@ -17,9 +18,16 @@ export function gapFt(a: any, b: any): number {
   const scene = a?.parent;
   const gridFt = Number(scene?.grid?.distance) || 5;
   const size = (t: any) => Math.max(Number(t.width) || 1, Number(t.height) || 1);
-  const ca = a.object?.center;
-  const cb = b.object?.center;
-  if (!ca || !cb) return Infinity;
+  if (!a?.parent || !b?.parent) return Infinity;
+  // From where they stand, not from where their pictures have slid to so far: a creature that had
+  // just walked up used to find its target "out of reach".
+  const px = Number(scene?.grid?.size) || 100;
+  const mid = (t: any) => {
+    const s = stands(t);
+    return { x: s.x + (s.width * px) / 2, y: s.y + (s.height * px) / 2 };
+  };
+  const ca = mid(a);
+  const cb = mid(b);
   const d = Number(canvas.grid?.measurePath?.([ca, cb])?.distance);
   const centre = Number.isFinite(d)
     ? d

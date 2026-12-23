@@ -4,7 +4,7 @@
 // an enemy's, never ending on anyone's square, no further than its speed. Works for an NPC on the GM's
 // client and for a player's own token on theirs.
 
-import { overlaps } from "../reach";
+import { overlaps, stands } from "../reach";
 import { type Field, bestWithin, cut, fieldFrom, nearestGood, wayTo } from "./field";
 import { type Cell, type Grid, key } from "./grid";
 
@@ -65,7 +65,7 @@ export function groundOf(doc: any): Ground | null {
     (t: any) => t.actor && Number(t.disposition) * Number(doc.disposition) < 0,
   );
   const on = (list: any[], c: Cell) =>
-    list.some((t) => overlaps({ x: c.i * g, y: c.j * g, width: w, height: h }, t, g));
+    list.some((t) => overlaps({ x: c.i * g, y: c.j * g, width: w, height: h }, stands(t), g));
   // A fallen creature's space can be crossed (dead, or at 0 hit points).
   const up = foes.filter((t: any) => {
     const hp = t.actor.system?.attributes?.hp;
@@ -96,7 +96,8 @@ export function groundOf(doc: any): Ground | null {
 function feet(gr: Ground, c: Cell, other: any): number {
   const a = gr.centre(c);
   const o = size(other);
-  const b = { x: other.x + (o.w * gr.g) / 2, y: other.y + (o.h * gr.g) / 2 };
+  const s = stands(other);
+  const b = { x: s.x + (o.w * gr.g) / 2, y: s.y + (o.h * gr.g) / 2 };
   const m = Number((globalThis as any).canvas?.grid?.measurePath?.([a, b])?.distance);
   const d = Number.isFinite(m) ? m : (Math.hypot(a.x - b.x, a.y - b.y) / gr.g) * gr.ft;
   const mine = size(gr.doc);
@@ -112,7 +113,7 @@ function strikes(gr: Ground, c: Cell, other: any, rangeFt: number, melee: boolea
   const backend = (CONFIG as any).Canvas?.polygonBackends?.[type];
   return !backend?.testCollision?.(
     gr.centre(c),
-    { x: other.x + (o.w * gr.g) / 2, y: other.y + (o.h * gr.g) / 2 },
+    { x: stands(other).x + (o.w * gr.g) / 2, y: stands(other).y + (o.h * gr.g) / 2 },
     { type, mode: "any" },
   );
 }

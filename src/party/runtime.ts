@@ -6,8 +6,9 @@
 // nothing left → an unsearched stretch of wall toward the heading ("search"); else "done".
 // A follower's step: walk to its marching place on the leader's trail.
 
-import { nearestFree, overlaps } from "../reach";
+import { nearestFree, overlaps, stands } from "../reach";
 import { type Heading, marchingSlots } from "./explore";
+import { fieldFrom, wayTo } from "./field";
 import { type Cell, type Grid, distances, key, neighbours, route } from "./grid";
 
 const SIGHT_SQUARES = 12;
@@ -37,10 +38,10 @@ const centreOf = (f: Frame, c: Cell) => ({
   y: f.y0 + c.j * f.g + f.g / 2,
 });
 const topLeft = (f: Frame, c: Cell) => ({ x: f.x0 + c.i * f.g, y: f.y0 + c.j * f.g });
-const cellOf = (f: Frame, doc: any): Cell => ({
-  i: Math.round((doc.x - f.x0) / f.g),
-  j: Math.round((doc.y - f.y0) / f.g),
-});
+const cellOf = (f: Frame, doc: any): Cell => {
+  const at = stands(doc);
+  return { i: Math.round((at.x - f.x0) / f.g), j: Math.round((at.y - f.y0) / f.g) };
+};
 
 // One grid per scene; a step's answer is cached until a wall or door changes.
 let cached: { scene: string; grid: Grid; edges: Map<string, boolean> } | null = null;
@@ -80,6 +81,12 @@ const searched = new Set<string>();
 const skipped = new Set<string>();
 /** Frontier cells already walked to (or as near as someone standing there allowed): not goals again. */
 const tried = new Set<string>();
+/** Goal (a door's id or a cell) → walks toward it that moved nobody. */
+const failed = new Map<string, number>();
+/** A goal is set aside after this many failed walks, and all are tried again this many times over. */
+const FAILS = 3;
+let secondLooks = 0;
+const SECOND_LOOKS = 2;
 
 function look(scene: any, doc: any): Set<string> {
   const f = frame(scene);
@@ -163,7 +170,9 @@ async function walkPath(doc: any, f: Frame, path: Cell[], max: number): Promise<
 function occupied(scene: any, f: Frame, c: Cell, exceptId: string): boolean {
   const p = topLeft(f, c);
   const box = { x: p.x, y: p.y, width: 1, height: 1 };
-  return [...(scene.tokens ?? [])].some((t: any) => t.id !== exceptId && overlaps(box, t, f.g));
+  return [...(scene.tokens ?? [])].some(
+    (t: any) => t.id !== exceptId && overlaps(box, stands(t), f.g),
+  );
 }
 
 /** A started combat on this scene: exploring stops (moves are turns now). */
@@ -173,6 +182,8 @@ function fightOn(scene: any): boolean {
 
 export type StepResult =
   | { kind: "fight" }
+  /** A walk that moved nobody: what it was after, and what was in the way. Try again shortly. */
+  | { kind: "blocked"; why: string; trail: Cell[] }
   | {
       kind: "contact";
       creatures: { id: string; name: string; disposition: number; squares: number }[];
@@ -268,7 +279,18 @@ export async function leaderStep(
     });
   }
   goals.sort((a, b) => a.score - b.score);
-  const best = goals[0];
+  const goalKey = (x: Goal) => (x.door ? String(x.door.id) : key(x.cell));
+  const best = goals.find((x) => (failed.get(goalKey(x)) ?? 0) < FAILS);
+  // Everything else is done: what a walk failed to reach before may be free now.
+  if (!best && goals.length && secondLooks < SECOND_LOOKS) {
+    secondLooks++;
+    failed.clear();
+    return {
+      kind: "blocked",
+      why: "looking again at what could not be reached",
+      trail: [...trail],
+    };
+  }
   if (best) {
     // At the door, or right beside its square when someone else stands on it.
     const atDoor =
@@ -285,16 +307,45 @@ export async function leaderStep(
         trail: [...trail],
       };
     }
-    const path = route(grid, me, best.cell);
+    // Around the others where there is a way, else straight through (someone may step aside).
+    const strangers = [...(scene.tokens ?? [])].filter(
+      (t: any) => t.id !== doc.id && !t.hidden && !t.actor?.hasPlayerOwner,
+    );
+    const clear = (c: Cell) => {
+      const p = topLeft(f, c);
+      return !strangers.some((t: any) => overlaps({ ...p, width: 1, height: 1 }, stands(t), f.g));
+    };
+    const around = fieldFrom(grid, me, Infinity, clear);
+    const path = around.steps.has(key(best.cell))
+      ? wayTo(around, best.cell)
+      : route(grid, me, best.cell);
     if (path) {
-      const most = opts.maxSteps ?? 6;
+      // After a failed walk, shorter ones: as far as the way is open.
+      const misses = failed.get(goalKey(best)) ?? 0;
+      const most = Math.max(1, Math.floor((opts.maxSteps ?? 6) / (misses + 1)));
       const squares = await walkPath(doc, f, path, most);
       // Walked as far as this goal goes (or not at all): someone may stand on it, so do not come back.
-      if (!best.door && (path.length - 1 <= most || !squares)) tried.add(key(best.cell));
+      if (!best.door && squares && path.length - 1 <= most) tried.add(key(best.cell));
       const now = cellOf(f, doc);
       if (key(trail.at(-1)!) !== key(now)) trail.push(now);
-      if (squares) return { kind: "walk", squares, to: now, trail: [...trail] };
-      if (best.door) skipped.add(best.door.id);
+      if (squares) {
+        failed.delete(goalKey(best));
+        return { kind: "walk", squares, to: now, trail: [...trail] };
+      }
+      failed.set(goalKey(best), misses + 1);
+      const what = (x: Goal) =>
+        `${x.door ? "door" : "edge"} ${key(x.cell)} (score ${Math.round(x.score * 10) / 10})`;
+      return {
+        kind: "blocked",
+        why: `no step from ${key(me)} toward ${what(best)} by ${path.slice(0, 4).map(key).join(" > ")}; next goals: ${
+          goals
+            .filter((x) => x !== best)
+            .slice(0, 3)
+            .map(what)
+            .join(", ") || "none"
+        }`,
+        trail: [...trail],
+      };
     }
   }
 
@@ -401,5 +452,7 @@ export function resetParty(): void {
   searched.clear();
   skipped.clear();
   tried.clear();
+  failed.clear();
+  secondLooks = 0;
   trail.length = 0;
 }

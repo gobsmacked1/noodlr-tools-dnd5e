@@ -51,7 +51,7 @@ export function nearestFree(
 ): { x: number; y: number } | null {
   const scene = doc.parent;
   const g = Number(scene?.grid?.size) || 100;
-  const others = [...(scene?.tokens ?? [])].filter((t: any) => t.id !== doc.id);
+  const others = [...(scene?.tokens ?? [])].filter((t: any) => t.id !== doc.id).map(stands);
   const box = (p: { x: number; y: number }) => ({
     x: p.x,
     y: p.y,
@@ -86,8 +86,24 @@ export function nearestFree(
   );
 }
 
-function centre(t: any): { x: number; y: number } {
-  const g = Number(t.parent?.grid?.size) || 100;
+/**
+ * Where a token stands, or is about to: while it slides, a TokenDocument's own x/y lag behind its
+ * source data. Reading them mid-slide made the party's leader "one step short" of a door he stood at,
+ * and give up on it (2026-12-23).
+ */
+export function stands(t: any): Box {
+  const s = t?._source ?? t;
+  return {
+    x: Number(s.x ?? t.x),
+    y: Number(s.y ?? t.y),
+    width: Number(t.width) || 1,
+    height: Number(t.height) || 1,
+  };
+}
+
+function centre(doc: any): { x: number; y: number } {
+  const g = Number(doc.parent?.grid?.size) || 100;
+  const t = stands(doc);
   return { x: t.x + ((Number(t.width) || 1) * g) / 2, y: t.y + ((Number(t.height) || 1) * g) / 2 };
 }
 

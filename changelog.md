@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.1
+
+- **The party no longer walks away from a door it has just reached.** Positions were read while the
+  token was still sliding, so the leader could think he was one step short of the door he stood at,
+  see that last step move him nowhere, and give up on the door for good. Positions are now read from
+  where a token stands, not where its picture has got to.
+- **The same for creatures in a fight:** one that had just walked up to its target could find it
+  "out of reach" and hold its attack.
+- **One failed walk is not the end of a goal.** The party's leader tries again with shorter steps,
+  goes around creatures that stand in the way, and looks once more at what it could not reach before
+  calling a place explored. A walk that goes nowhere says why.
+
 ## 0.12.0
 
 - **Creatures walk around walls in a fight.** They used to walk a straight line and stop at the first

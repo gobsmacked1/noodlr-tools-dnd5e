@@ -13,7 +13,7 @@ import { describeMenu, fallbackChoice, validateChoice, type Choice, type Use } f
 import { runOutcome } from "./outcomes";
 import { NPC_SYSTEM, npcTurnPrompt, parseReply } from "./prompt";
 import { walkAway, walkToStrike } from "./party/battle";
-import { nearestFree } from "./reach";
+import { nearestFree, stands } from "./reach";
 import { moraleOn, npcModel, npcTurnsOn } from "./settings";
 import { natureOf, snapshot, type Snapshot } from "./snapshot";
 import { tierInfo } from "./tiers";
@@ -390,21 +390,22 @@ async function move(
  * nearest whole square on this side of the wall, as a creature on a grid would stand.
  */
 async function settleOnGrid(doc: any): Promise<void> {
+  const at = stands(doc);
   const g = Number(doc.parent?.grid?.size) || 100;
-  if (doc.x % g === 0 && doc.y % g === 0) {
+  if (at.x % g === 0 && at.y % g === 0) {
     // Stopped on a whole square that someone else stands on: step to the nearest free one.
-    const free = nearestFree(doc, { x: doc.x, y: doc.y });
-    if (free && (free.x !== doc.x || free.y !== doc.y))
+    const free = nearestFree(doc, { x: at.x, y: at.y });
+    if (free && (free.x !== at.x || free.y !== at.y))
       await doc.move({ x: free.x, y: free.y, action: "displace" }, { animate: false });
     return;
   }
   const backend = (CONFIG as any).Canvas?.polygonBackends?.move;
-  const here = { x: doc.x + (doc.width * g) / 2, y: doc.y + (doc.height * g) / 2 };
+  const here = { x: at.x + (doc.width * g) / 2, y: at.y + (doc.height * g) / 2 };
   const cells = [Math.floor, Math.ceil]
     .flatMap((fx) =>
-      [Math.floor, Math.ceil].map((fy) => ({ x: fx(doc.x / g) * g, y: fy(doc.y / g) * g })),
+      [Math.floor, Math.ceil].map((fy) => ({ x: fx(at.x / g) * g, y: fy(at.y / g) * g })),
     )
-    .sort((a, b) => Math.hypot(a.x - doc.x, a.y - doc.y) - Math.hypot(b.x - doc.x, b.y - doc.y));
+    .sort((a, b) => Math.hypot(a.x - at.x, a.y - at.y) - Math.hypot(b.x - at.x, b.y - at.y));
   const spot = cells.find(
     (c) =>
       !backend?.testCollision?.(
