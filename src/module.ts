@@ -15,6 +15,7 @@ import { forgetKnowledge } from "./knowledge";
 import { forgetLore } from "./lore";
 import { registerOutcomes } from "./outcomes";
 import { watchIdle } from "./idle";
+import { battleWalk } from "./party/battle";
 import { partyRoles } from "./party/roles";
 import {
   doorState,
@@ -124,6 +125,8 @@ Hooks.once("ready", () => {
         goTo,
         doorState,
         skipDoor,
+        /** A walk in a fight, around walls and enemies: toward a creature until in reach, or away. */
+        battleWalk,
         reset: resetParty,
         roles: (tokenIds: string[]) => partyRoles(memberFacts(tokenIds)),
       },

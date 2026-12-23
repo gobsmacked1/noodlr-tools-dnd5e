@@ -12,6 +12,7 @@ import { loreFor, loreParagraph, loreWithin } from "./lore";
 import { describeMenu, fallbackChoice, validateChoice, type Choice, type Use } from "./menu";
 import { runOutcome } from "./outcomes";
 import { NPC_SYSTEM, npcTurnPrompt, parseReply } from "./prompt";
+import { walkAway, walkToStrike } from "./party/battle";
 import { nearestFree } from "./reach";
 import { moraleOn, npcModel, npcTurnsOn } from "./settings";
 import { natureOf, snapshot, type Snapshot } from "./snapshot";
@@ -252,12 +253,23 @@ async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): Promise
     );
     return;
   }
-  if (c.move?.when === "before")
-    await step("moving", () => move(snap, c.move!, speed, reachFor(c.action)));
+  const meleeFor = (u: Use) =>
+    snap.npc.activities.find((a) => a.key === (u.attacks?.[0]?.use ?? u.use))?.melee ?? true;
+  // One turn's movement, spent before and after the action.
+  let left = speed;
+  const go = async (m: NonNullable<Choice["move"]>) => {
+    left -= await move(snap, m, left, reachFor(c.action), meleeFor(c.action));
+  };
+  // It chose a target it has to walk to: walk there first, whether or not it said so.
+  const mark = c.action.attacks?.[0]?.targets?.[0] ?? c.action.targets?.[0];
+  const key = c.action.attacks?.[0]?.use ?? c.action.use;
+  const toWalk = snap.npc.creatures.find((x) => x.name === mark)?.walkFt?.[key] ?? 0;
+  if (mark && toWalk > 0 && !(c.move?.when === "before" && c.move.toward === mark))
+    await step("closing in", () => go({ toward: mark, when: "before" }));
+  else if (c.move?.when === "before") await step("moving", () => go(c.move!));
   await step("its action", () => act(c.action, snap));
   if (c.bonus) await step("its bonus action", () => act(c.bonus!, snap));
-  if (c.move?.when === "after")
-    await step("moving", () => move(snap, c.move!, speed, reachFor(c.action)));
+  if (c.move?.when === "after") await step("moving", () => go(c.move!));
 }
 
 async function act(u: Use, snap: Snapshot): Promise<void> {
@@ -353,48 +365,26 @@ function catchNotifications(): { messages: string[]; stop: () => void } {
  */
 const USE_LIMIT_MS = 40_000;
 
-/** Walk toward a creature until in reach (or as far as speed allows), or straight away from it. */
+/**
+ * Walk toward a creature until it can be struck (or as far as speed allows), or away from it, around
+ * walls, corners and enemies (party/battle.ts). Returns the feet walked.
+ */
 async function move(
   snap: Snapshot,
   m: NonNullable<Choice["move"]>,
   speedFt: number,
   reachFt: number,
-): Promise<void> {
+  melee: boolean,
+): Promise<number> {
   const doc = snap.token;
   const other = snap.creatures.get(m.toward ?? m.awayFrom ?? "");
-  const scene = doc.parent;
-  if (!other?.object || !doc.object) return;
-  const g = Number(scene.grid?.size) || 100;
-  const gridFt = Number(scene.grid?.distance) || 5;
-  const from = doc.object.center;
-  const to = other.object.center;
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const dist = Math.hypot(dx, dy) || 1;
-  const speedPx = (speedFt / gridFt) * g;
-  let travel: number;
-  if (m.toward) {
-    const sizes = ((Math.max(doc.width, doc.height) + Math.max(other.width, other.height)) / 2) * g;
-    const stopAt = Math.max(sizes, (reachFt / gridFt) * g + sizes - g);
-    travel = Math.min(Math.max(0, dist - stopAt), speedPx);
-  } else travel = -speedPx;
-  if (Math.abs(travel) < g / 2) return;
-  const w = doc.width * g;
-  const h = doc.height * g;
-  const want = doc.getSnappedPosition({
-    x: from.x + (dx / dist) * travel - w / 2,
-    y: from.y + (dy / dist) * travel - h / 2,
-  });
-  // Never end on another creature's square (RAW): the nearest free one, else stay.
-  const dest = nearestFree(doc, want);
-  if (!dest) return;
-  await Promise.race([
-    doc.move({ x: dest.x, y: dest.y }),
-    new Promise((r) => setTimeout(r, 10_000)),
-  ]);
-  await settleOnGrid(doc);
+  if (!other?.object || !doc.object || speedFt <= 0) return 0;
+  const walked = m.toward
+    ? await walkToStrike(doc, other, { rangeFt: reachFt, melee, speedFt })
+    : await walkAway(doc, other, speedFt);
+  if (walked) await settleOnGrid(doc);
+  return walked;
 }
-
 /**
  * A walk Foundry stopped at a wall can end between squares (measured: 12.37, 19.37); settle on the
  * nearest whole square on this side of the wall, as a creature on a grid would stand.

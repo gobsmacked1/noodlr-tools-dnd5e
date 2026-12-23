@@ -1,0 +1,190 @@
+// Walking in a fight (user, 2026-12-20: RAW movement). Creatures used to walk a straight line and stop
+// at the first wall: three of four characters never got through the door their fighter stood in. Here
+// a creature walks the squares around walls, corners and enemies: through an ally's space but never
+// an enemy's, never ending on anyone's square, no further than its speed. Works for an NPC on the GM's
+// client and for a player's own token on theirs.
+
+import { overlaps } from "../reach";
+import { type Field, bestWithin, cut, fieldFrom, nearestGood, wayTo } from "./field";
+import { type Cell, type Grid, key } from "./grid";
+
+/** How far ahead a route is looked for (200 ft on a 5-ft grid): several turns' walk. */
+const HORIZON = 40;
+
+let edges: { scene: string; w: number; h: number; map: Map<string, boolean> } | null = null;
+let watching = false;
+
+/** Forget the known edges when a wall or door changes (registered on first use, in Foundry only). */
+function watchWalls(): void {
+  if (watching) return;
+  watching = true;
+  for (const hook of ["updateWall", "createWall", "deleteWall"])
+    Hooks.on(hook, () => (edges = null));
+}
+
+const size = (t: any) => ({ w: Number(t.width) || 1, h: Number(t.height) || 1 });
+
+interface Ground {
+  doc: any;
+  g: number;
+  ft: number;
+  field: Field;
+  stand: (c: Cell) => boolean;
+  centre: (c: Cell) => { x: number; y: number };
+}
+
+/** The ground around a creature: where it can walk, and where it may stop. Null off the canvas. */
+export function groundOf(doc: any): Ground | null {
+  const scene = doc?.parent;
+  const canvas = (globalThis as any).canvas;
+  if (!scene || canvas?.scene?.id !== scene.id) return null;
+  watchWalls();
+  const g = Number(scene.grid?.size) || 100;
+  const ft = Number(scene.grid?.distance) || 5;
+  const { w, h } = size(doc);
+  const centre = (c: Cell) => ({ x: c.i * g + (w * g) / 2, y: c.j * g + (h * g) / 2 });
+  if (!edges || edges.scene !== scene.id || edges.w !== w || edges.h !== h)
+    edges = { scene: scene.id, w, h, map: new Map() };
+  const known = edges.map;
+  const move = (CONFIG as any).Canvas?.polygonBackends?.move;
+  const grid: Grid = {
+    cols: Math.ceil((Number(scene.dimensions?.width) || 0) / g),
+    rows: Math.ceil((Number(scene.dimensions?.height) || 0) / g),
+    blocked(a, b) {
+      const k = key(a) < key(b) ? `${key(a)}|${key(b)}` : `${key(b)}|${key(a)}`;
+      let v = known.get(k);
+      if (v === undefined) {
+        v = Boolean(move?.testCollision?.(centre(a), centre(b), { type: "move", mode: "any" }));
+        known.set(k, v);
+      }
+      return v;
+    },
+  };
+  const others = [...(scene.tokens ?? [])].filter((t: any) => t.id !== doc.id && !t.hidden);
+  const foes = others.filter(
+    (t: any) => t.actor && Number(t.disposition) * Number(doc.disposition) < 0,
+  );
+  const on = (list: any[], c: Cell) =>
+    list.some((t) => overlaps({ x: c.i * g, y: c.j * g, width: w, height: h }, t, g));
+  // A fallen creature's space can be crossed (dead, or at 0 hit points).
+  const up = foes.filter((t: any) => {
+    const hp = t.actor.system?.attributes?.hp;
+    return !(Number(hp?.max) > 0 && Number(hp?.value) <= 0);
+  });
+  const start = { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
+  // The margin around the map is not ground: nobody walks out into it. A creature that stands there
+  // already may cross it, but only stops on the map.
+  const r = scene.dimensions?.sceneRect;
+  const onMap = (c: Cell) =>
+    !r ||
+    (c.i * g >= r.x - 1 &&
+      c.j * g >= r.y - 1 &&
+      (c.i + w) * g <= r.x + r.width + 1 &&
+      (c.j + h) * g <= r.y + r.height + 1);
+  const outside = !onMap(start);
+  return {
+    doc,
+    g,
+    ft,
+    centre,
+    stand: (c) => onMap(c) && !on(others, c),
+    field: fieldFrom(grid, start, HORIZON, (c) => (outside || onMap(c)) && !on(up, c)),
+  };
+}
+
+/** Feet from standing on `c` to `other`, as the menu measures it (centres, less the extra size). */
+function feet(gr: Ground, c: Cell, other: any): number {
+  const a = gr.centre(c);
+  const o = size(other);
+  const b = { x: other.x + (o.w * gr.g) / 2, y: other.y + (o.h * gr.g) / 2 };
+  const m = Number((globalThis as any).canvas?.grid?.measurePath?.([a, b])?.distance);
+  const d = Number.isFinite(m) ? m : (Math.hypot(a.x - b.x, a.y - b.y) / gr.g) * gr.ft;
+  const mine = size(gr.doc);
+  const extra = ((Math.max(mine.w, mine.h) + Math.max(o.w, o.h)) / 2 - 1) * gr.ft;
+  return Math.max(gr.ft, Math.round(d - extra));
+}
+
+/** Whether it could strike `other` from `c`: in range, and no wall between (none that blocks sight, for a ranged attack). */
+function strikes(gr: Ground, c: Cell, other: any, rangeFt: number, melee: boolean): boolean {
+  if (feet(gr, c, other) > rangeFt) return false;
+  const o = size(other);
+  const type = melee ? "move" : "sight";
+  const backend = (CONFIG as any).Canvas?.polygonBackends?.[type];
+  return !backend?.testCollision?.(
+    gr.centre(c),
+    { x: other.x + (o.w * gr.g) / 2, y: other.y + (o.h * gr.g) / 2 },
+    { type, mode: "any" },
+  );
+}
+
+/** Feet it must walk to be able to strike `other` (0 = from where it stands), or null: no way there. */
+export function feetToStrike(
+  gr: Ground,
+  other: any,
+  rangeFt: number,
+  melee: boolean,
+): number | null {
+  const at = nearestGood(gr.field, gr.stand, (c) => strikes(gr, c, other, rangeFt, melee));
+  return at ? at.steps * gr.ft : null;
+}
+
+/** Walk these cells (the first is where it stands); returns the feet it has walked. */
+async function walk(gr: Ground, path: Cell[]): Promise<number> {
+  if (path.length < 2) return 0;
+  const { doc, g } = gr;
+  const points = path.slice(1).map((c) => ({ x: c.i * g, y: c.j * g }));
+  await Promise.race([doc.move(points), new Promise((r) => setTimeout(r, 12_000))]);
+  const end = { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
+  const at = path.findIndex((c) => key(c) === key(end));
+  return (at >= 0 ? at : (gr.field.steps.get(key(end)) ?? path.length - 1)) * gr.ft;
+}
+
+/**
+ * Walk toward `other` until it can be struck, as far as `speedFt` allows; with no way there, as near
+ * as it can get. Returns the feet walked.
+ */
+export async function walkToStrike(
+  doc: any,
+  other: any,
+  o: { rangeFt: number; melee: boolean; speedFt: number },
+): Promise<number> {
+  const gr = groundOf(doc);
+  if (!gr) return 0;
+  const budget = Math.floor(o.speedFt / gr.ft);
+  const goal = nearestGood(gr.field, gr.stand, (c) => strikes(gr, c, other, o.rangeFt, o.melee));
+  const target = goal
+    ? goal.cell
+    : bestWithin(gr.field, budget, gr.stand, (c) => feet(gr, c, other));
+  return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand));
+}
+
+/** Walk away from `other`: the farthest square from it within `speedFt`. Returns the feet walked. */
+export async function walkAway(doc: any, other: any, speedFt: number): Promise<number> {
+  const gr = groundOf(doc);
+  if (!gr) return 0;
+  const budget = Math.floor(speedFt / gr.ft);
+  const target = bestWithin(gr.field, budget, gr.stand, (c) => -feet(gr, c, other));
+  return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand));
+}
+
+/** The same for a player's own token, or a token named by id, from another client's script. */
+export async function battleWalk(o: {
+  tokenId: string;
+  targetId: string;
+  away?: boolean;
+  rangeFt?: number;
+  melee?: boolean;
+  speedFt: number;
+}): Promise<number> {
+  const scene = (globalThis as any).canvas?.scene;
+  const doc = scene?.tokens?.get?.(o.tokenId);
+  const other = scene?.tokens?.get?.(o.targetId);
+  if (!doc || !other) return 0;
+  return o.away
+    ? walkAway(doc, other, o.speedFt)
+    : walkToStrike(doc, other, {
+        rangeFt: o.rangeFt ?? 5,
+        melee: o.melee ?? true,
+        speedFt: o.speedFt,
+      });
+}

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.0
+
+- **Creatures walk around walls in a fight.** They used to walk a straight line and stop at the first
+  wall. Now they go through doorways and round corners, through an ally's space but never an enemy's
+  (a fallen one's can be crossed), never ending on anyone's square, no further than their speed, and
+  never off the edge of the map. Movement is one budget for the turn, before and after the action.
+- **NPCs know who they can reach.** Each attack in an NPC's menu lists whom it can be used on this
+  turn, and how far it would have to walk, instead of leaving the model to guess. A creature round a
+  corner can be charged. One that names a target it must walk to walks there, even if it forgot to
+  say so.
+- `api.party.battleWalk` gives the same walk to a player's own client (the playtest uses it).
+
 ## 0.11.2
 
 - **The party's leader no longer paces.** A square beside a wall whose centre never comes into a

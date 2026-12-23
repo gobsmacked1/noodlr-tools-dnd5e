@@ -138,6 +138,26 @@ test("a wall that blocks one option is named on the creature and on the option",
   );
 });
 
+test("reach is what it would really walk, around walls, and the menu says who", () => {
+  const f = boss.creatures[0];
+  const melee = (walk: number | null, extra = {}): NpcSnap => ({
+    ...boss,
+    activities: [{ ...boss.activities[0], melee: true }],
+    creatures: [{ ...f, distanceFt: 10, walkFt: { a1: walk }, ...extra }],
+  });
+  const strike = { action: { use: "a1", targets: [f.name] } };
+  assert.equal(validateChoice(strike, melee(25)).action.use, "a1");
+  assert.throws(() => validateChoice(strike, melee(35)), /out of reach/, "10 ft away, 35 to walk");
+  assert.throws(() => validateChoice(strike, melee(null)), /out of reach/, "no way there");
+  // Rated behind total cover from here, but it can walk round the corner and strike.
+  assert.equal(validateChoice(strike, melee(20, { totalCover: true })).action.use, "a1");
+  assert.match(describeMenu(melee(25)), /can be used on: PT Fighter \(after walking 25 ft\)/);
+  assert.match(describeMenu(melee(35)), /nobody in reach this turn/);
+  assert.deepEqual(fallbackChoice(melee(25)).move, { toward: f.name, when: "before" });
+  assert.equal(fallbackChoice(melee(0)).move, null, "already in reach: no walk");
+  assert.equal(fallbackChoice(melee(35)).action.use, "dash");
+});
+
 test("dash doubles the reach of a move", () => {
   assert.throws(
     () => validateChoice({ action: { use: "a1", targets: ["PT Wizard"] } }, boss),

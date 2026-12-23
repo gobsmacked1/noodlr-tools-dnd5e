@@ -4,6 +4,7 @@
 import { MODULE_ID } from "./constants";
 import type { ActivitySnap, CreatureSnap, NpcSnap, Timing } from "./menu";
 import { moraleOptions, type Nature } from "./morale";
+import { feetToStrike, groundOf } from "./party/battle";
 import { LEADER_TACTICS, ROLE_TACTICS, classify, type RoleFacts } from "./roles";
 import { tierFor, tierInfo, type Tier } from "./tiers";
 
@@ -300,6 +301,7 @@ export function snapshot(
   const targetedKeys = snaps.filter((s) => s.targeted).map((s) => s.key);
   const mine = token.disposition;
   const center = token.object.center;
+  const ground = groundOf(token);
   const size = (t: any) => Math.max(Number(t.width) || 1, Number(t.height) || 1);
   const seen = (canvas.tokens?.placeables ?? []).filter(
     (t: any) =>
@@ -318,15 +320,22 @@ export function snapshot(
         gridFt,
         Math.round(centreFt - ((size(token) + size(t.document)) / 2 - 1) * gridFt),
       );
-      // A window or invisible wall lets it see a creature it cannot walk up to (no pathfinding:
-      // a scripted walk is a straight line).
-      const walkable = !CONFIG.Canvas?.polygonBackends?.move?.testCollision?.(center, t.center, {
-        type: "move",
-        mode: "any",
-      });
+      // What it would have to walk, around walls and enemies, to use each option on this creature.
+      const walkFt: Record<string, number | null> = {};
+      if (ground)
+        for (const s of snaps)
+          if (s.targeted && s.rangeFt !== null)
+            walkFt[s.key] = feetToStrike(ground, t.document, s.rangeFt, Boolean(s.melee));
+      // A window or invisible wall lets it see a creature it cannot walk up to.
+      const walkable = ground
+        ? feetToStrike(ground, t.document, gridFt, true) !== null
+        : !CONFIG.Canvas?.polygonBackends?.move?.testCollision?.(center, t.center, {
+            type: "move",
+            mode: "any",
+          });
       const blocked = targetedKeys.filter((k) => totalCover(token.object, t, activities.get(k)));
       const all = targetedKeys.length > 0 && blocked.length === targetedKeys.length;
-      return { t, side, ft, walkable, totalCover: all, blocked };
+      return { t, side, ft, walkable, walkFt, totalCover: all, blocked };
     })
     .filter((r: any) => r.side)
     .sort((a: any, b: any) => a.ft - b.ft);
@@ -360,6 +369,7 @@ export function snapshot(
       side: r.side,
       distanceFt: r.ft,
       walkable: r.walkable,
+      walkFt: ground ? r.walkFt : undefined,
       totalCover: r.totalCover || undefined,
       blocked: !r.totalCover && r.blocked.length ? r.blocked : undefined,
       state: healthState(r.t.actor.system?.attributes?.hp),

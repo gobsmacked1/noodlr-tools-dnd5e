@@ -38,6 +38,11 @@ export interface CreatureSnap {
   distanceFt: number;
   /** A straight walk to it is clear of walls (false: seen through a window or invisible wall). */
   walkable?: boolean;
+  /**
+   * Per option key: feet to walk (around walls and enemies) to be able to use it on this creature,
+   * 0 from where it stands, null when there is no way. Absent for an option not measured.
+   */
+  walkFt?: Record<string, number | null>;
   /** Midi QoL rates it as behind total cover from here for every option: nothing can target it. */
   totalCover?: boolean;
   /** Option keys Midi QoL would refuse on it for total cover (cover depends on the weapon or spell). */
@@ -102,8 +107,12 @@ export const MAX_MULTIATTACK = 4;
 
 /** Within reach this turn: already in range, or in range after a move of up to `speedFt`. */
 export function reachable(a: ActivitySnap, c: CreatureSnap, speedFt: number): boolean {
-  if (a.rangeFt === null) return false;
-  if (c.totalCover || c.untargetable || c.blocked?.includes(a.key)) return false;
+  if (a.rangeFt === null || c.untargetable) return false;
+  const walk = c.walkFt?.[a.key];
+  // Cover is rated from where it stands now; a melee attack is made after walking around the wall.
+  if (a.melee && walk !== undefined) return walk !== null && walk <= speedFt;
+  if (c.totalCover || c.blocked?.includes(a.key)) return false;
+  if (walk !== undefined) return walk !== null && walk <= speedFt;
   if (a.melee && c.walkable === false) return false;
   return c.distanceFt <= a.rangeFt + speedFt;
 }
@@ -204,8 +213,14 @@ export function fallbackChoice(npc: NpcSnap): Choice {
   const enemies = npc.creatures
     .filter((c) => c.side === "enemy" && c.state !== "down")
     .sort((a, b) => a.distanceFt - b.distanceFt);
+  const strikes = (c: CreatureSnap) =>
+    npc.activities.some(
+      (a) =>
+        a.timing === "action" && a.targeted && a.aims !== "ally" && reachable(a, c, npc.speedFt),
+    );
   const nearest =
-    enemies.find((c) => c.insisted && !c.totalCover) ??
+    enemies.find((c) => c.insisted && (strikes(c) || !c.totalCover)) ??
+    enemies.find(strikes) ??
     enemies.find((c) => !c.totalCover && !c.untargetable) ??
     enemies[0];
   const none: Choice = {
@@ -225,7 +240,11 @@ export function fallbackChoice(npc: NpcSnap): Choice {
   );
   const attack = attacks.find((a) => a.proficient !== false) ?? attacks[0];
   if (attack) {
-    const needsMove = attack.rangeFt !== null && nearest.distanceFt > attack.rangeFt;
+    const walk = nearest.walkFt?.[attack.key];
+    const needsMove =
+      walk !== undefined
+        ? (walk ?? 0) > 0
+        : attack.rangeFt !== null && nearest.distanceFt > attack.rangeFt;
     return {
       ...none,
       move: needsMove ? { toward: nearest.name, when: "before" } : null,
@@ -279,6 +298,21 @@ export function describeMenu(npc: NpcSnap): string {
               .filter((c) => !c.totalCover && c.blocked?.includes(a.key))
               .map((c) => c.name)
           : [];
+        // Who it can be used on this turn, worked out here: the model used to guess at reach.
+        const measured =
+          a.targeted && npc.creatures.some((c) => fits(a, c) && c.walkFt?.[a.key] !== undefined);
+        if (measured) {
+          const who = npc.creatures
+            .filter((c) => fits(a, c) && c.state !== "down" && reachable(a, c, npc.speedFt))
+            .map((c) => {
+              const ft = c.walkFt?.[a.key];
+              return ft ? `${c.name} (after walking ${ft} ft)` : c.name;
+            });
+          const can = who.length
+            ? `can be used on: ${who.join(", ")}`
+            : "nobody in reach this turn";
+          return `- ${a.key}: ${a.label}${prof}${range}${tgt}${a.note ? ` — ${a.note}` : ""} — ${can}`;
+        }
         const wall = walled.length ? ` — a wall blocks it at ${walled.join(", ")}` : "";
         return `- ${a.key}: ${a.label}${prof}${range}${tgt}${a.note ? ` — ${a.note}` : ""}${wall}`;
       });
