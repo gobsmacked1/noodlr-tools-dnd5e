@@ -160,6 +160,15 @@ const verbs = [
       // Last in the list, so undo (newest first) recreates the token before its combatant.
       const data = token.toObject();
       const scene = token.parent;
+      // dnd5e can roll new hit points for every token created: give this one its own back, after the
+      // token itself (steps run last-first).
+      const hp = token.actorLink ? null : token.actor._source?.system?.attributes?.hp;
+      if (hp)
+        undo.push({
+          op: "update",
+          uuid: token.actor.uuid,
+          data: { "system.attributes.hp": foundry.utils.deepClone(hp) },
+        });
       undo.push({ op: "create", documentName: "Token", parentUuid: scene.uuid, data });
       await token.delete();
       const gained = award.each ? ` The party gains ${award.each} XP each.` : "";

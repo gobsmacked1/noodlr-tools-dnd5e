@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.2
+
+- **Undoing an escape restores the creature's own hit points.** With dnd5e set to roll NPC hit points,
+  a creature whose escape was undone came back with newly rolled ones. (With noodlr 0.18.12 the undo
+  also works after the fight has ended, experience points included.)
+
 ## 0.12.1
 
 - **The party no longer walks away from a door it has just reached.** Positions were read while the
