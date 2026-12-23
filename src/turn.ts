@@ -16,7 +16,7 @@ import { canGetAway, runForEdge, walkAway, walkToStrike } from "./party/battle";
 import { nearestFree, stands, wallBetween } from "./reach";
 import { moraleOn, npcModel, npcTurnsOn } from "./settings";
 import { natureOf, snapshot, type Snapshot } from "./snapshot";
-import { HELD, tierInfo } from "./tiers";
+import { HELD, speedOf, tierInfo } from "./tiers";
 
 /** Conditions under which a creature can take no actions at all. */
 const INCAPACITATED = ["incapacitated", "paralyzed", "stunned", "unconscious", "petrified"];
@@ -214,8 +214,7 @@ async function standAside(combat: any, doc: any): Promise<void> {
   const stuck = HELD.some((s) => doc.actor?.statuses?.has?.(s));
   const gap = near ? gapFt(doc, near) : Infinity;
   if (gap <= 5) await takeDodge(doc.actor);
-  else if (near && !stuck && gap <= ASIDE_FT)
-    await walkAway(doc, near, Number(doc.actor?.system?.attributes?.movement?.walk) || 30);
+  else if (near && !stuck && gap <= ASIDE_FT) await walkAway(doc, near, speedOf(doc.actor));
   log(`${doc.name}: keeps out of the fight`);
 }
 
@@ -393,6 +392,7 @@ async function act(u: Use, snap: Snapshot): Promise<void> {
     clearTimeout(timer);
     said.stop();
   });
+  if (done && done !== "late" && activity.type === "attack") await endHiding(actor);
   const why = said.messages.length ? `: ${said.messages.slice(0, 2).join(" | ")}` : "";
   if (done === "late") {
     warn(
@@ -403,6 +403,23 @@ async function act(u: Use, snap: Snapshot): Promise<void> {
       `${snap.npc.name}: Midi QoL refused ${activity.item?.name ?? u.use} on ${(u.targets ?? []).join(", ") || "no target"} (no workflow started)${why}`,
     );
   }
+}
+
+/**
+ * An attack roll gives a hidden creature away (2024 rules: Hide). Nothing on this table did that: a
+ * Goblin Hexer shot the party for twelve rounds and nobody ever saw it (2026-12-23). A creature with
+ * several Hiding effects loses them all.
+ */
+async function endHiding(actor: any): Promise<void> {
+  const ids = [...(actor?.effects ?? [])]
+    .filter((e: any) => ["hiding", "hidden"].some((s) => e.statuses?.has?.(s)))
+    .map((e: any) => e.id);
+  for (const id of ids)
+    await actor.effects
+      .get(id)
+      ?.delete()
+      .catch(() => undefined);
+  if (ids.length) log(`${actor.name}: its attack gives it away; no longer hiding`);
 }
 
 /** Warnings and errors shown on this screen until `stop()`, as plain text. */
@@ -498,7 +515,7 @@ async function fleeTurn(doc: any, signal: AbortSignal): Promise<boolean> {
     return true;
   }
   if (signal.aborted) return true;
-  const speedFt = (Number(actor?.system?.attributes?.movement?.walk) || 30) * 2;
+  const speedFt = speedOf(actor) * 2;
   const left = await runForEdge(doc, speedFt);
   if (left === null) return false;
   if (left === 0) await runOutcome("npc_flee_escape", doc);

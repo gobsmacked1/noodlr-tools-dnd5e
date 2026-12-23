@@ -101,3 +101,9 @@ export const HELD = [
   "incapacitated",
   "petrified",
 ];
+
+/** How far a creature gets in a turn, in feet: on foot or flying, whichever is faster (a Flumph crawls 5). */
+export function speedOf(actor: any): number {
+  const m = actor?.system?.attributes?.movement ?? {};
+  return Math.max(Number(m.walk) || 0, Number(m.fly) || 0) || 30;
+}

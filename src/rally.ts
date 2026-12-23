@@ -10,7 +10,7 @@ import { gapFt } from "./help";
 import { concealed, npcsOf } from "./idle";
 import { walkToStrike } from "./party/battle";
 import { npcTurnsOn } from "./settings";
-import { HELD } from "./tiers";
+import { HELD, speedOf } from "./tiers";
 
 const EVERY_MS = 6000;
 /** How far off a fight is heard, from anyone in it. */
@@ -48,7 +48,7 @@ async function tick(): Promise<void> {
       if (HELD.some((s) => doc.actor.statuses?.has?.(s))) continue;
       const target = heads(doc, combat);
       if (!target) continue;
-      const speedFt = (Number(doc.actor.system?.attributes?.movement?.walk) || 30) * 2;
+      const speedFt = speedOf(doc.actor) * 2;
       const walked = await walkToStrike(doc, target, { rangeFt: 5, melee: true, speedFt });
       const key = `${combat.id}:${doc.id}`;
       if (walked && !called.has(key)) {

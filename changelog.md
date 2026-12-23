@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.2
+
+- **An attack gives a hidden creature away**, as the 2024 rules have it. A goblin could shoot at the
+  party all fight long without anyone seeing it; to vanish again it has to hide again.
+- **Flying creatures use their flying speed**: a Flumph crept along at 5 feet a turn.
+
 ## 0.13.1
 
 - **Fleeing creatures find the way out.** They walk around walls and enemies to the nearest edge of the

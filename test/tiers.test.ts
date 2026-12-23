@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tierFor, tierInfo } from "../src/tiers";
+import { speedOf, tierFor, tierInfo } from "../src/tiers";
 import { injured, mayShowMercy, moraleOptions, neverYields, type Nature } from "../src/morale";
 
 test("Intelligence maps onto the nine tiers at their edges", () => {
@@ -82,4 +82,11 @@ test("mercy needs a lawful or non-evil nature, tier 4, and a party that stood do
     surrender: false,
     mercy: false,
   });
+});
+
+test("a creature's speed is its better way of getting about", () => {
+  const actor = (movement: any) => ({ system: { attributes: { movement } } });
+  assert.equal(speedOf(actor({ walk: 5, fly: 30 })), 30, "a Flumph flies");
+  assert.equal(speedOf(actor({ walk: 50, fly: 0 })), 50);
+  assert.equal(speedOf(actor({})), 30, "unknown");
 });

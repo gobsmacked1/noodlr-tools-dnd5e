@@ -6,7 +6,7 @@ import type { ActivitySnap, CreatureSnap, NpcSnap, Timing } from "./menu";
 import { moraleOptions, type Nature } from "./morale";
 import { feetToStrike, groundOf } from "./party/battle";
 import { LEADER_TACTICS, ROLE_TACTICS, classify, type RoleFacts } from "./roles";
-import { tierFor, tierInfo, type Tier } from "./tiers";
+import { speedOf, tierFor, tierInfo, type Tier } from "./tiers";
 
 export interface Snapshot {
   npc: NpcSnap;
@@ -415,14 +415,14 @@ export function snapshot(
   const { role, leader } = classify({
     hpMax: Number(sys.attributes?.hp?.max) || 0,
     ac: Number(sys.attributes?.ac?.value) || 10,
-    speedFt: Number(sys.attributes?.movement?.walk) || 30,
+    speedFt: speedOf(actor),
     stealthy: Number(sys.skills?.ste?.proficient ?? 0) > 0,
     slippery,
     activities: facts,
   });
   const npc: NpcSnap = {
     name: token.name,
-    speedFt: Number(sys.attributes?.movement?.walk) || 30,
+    speedFt: speedOf(actor),
     role: leader ? `${role}, leader` : role,
     state: healthState(sys.attributes?.hp),
     conditions: statusNames(actor),
