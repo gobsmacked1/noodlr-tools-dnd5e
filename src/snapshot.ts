@@ -163,6 +163,19 @@ function rangeFt(activity: any): number | null {
   return Number(activity.range?.value) || null;
 }
 
+/**
+ * The ranged form of a stat block's "Melee or Ranged Attack" (dnd5e: a natural weapon with a thrown
+ * mode), or null. The Goblin Hexer ran into reach turn after turn with a Hex Stick that strikes at
+ * 60 ft. Real thrown weapons are left out: one thrown is gone from the hand, which nothing tracks.
+ */
+export function rangedForm(item: any, activity: any): { rangeFt: number; mode: string } | null {
+  if (activity?.attack?.type?.value !== "melee" || item?.system?.type?.value !== "natural")
+    return null;
+  const mode = (item.system.attackModes ?? []).find((m: any) => m?.value === "thrown")?.value;
+  const rangeFt = Number(item.system.range?.value) || 0;
+  return mode && rangeFt > 5 ? { rangeFt, mode } : null;
+}
+
 function timingOf(activity: any): Timing {
   const t = activity.activation?.type;
   return t === "action" ? "action" : t === "bonus" ? "bonus" : "other";
@@ -247,6 +260,8 @@ export function snapshot(
       if (a.type === "attack" && blockedByShield(item, actor, midiConfig)) continue;
       // Area effects need a template placed on the map; not offered yet.
       if (a.target?.template?.type) continue;
+      // Nor what has to be summoned: it waits for someone to place it (Minor Illusion, 40 s).
+      if (a.type === "summon") continue;
       const affects = String(a.target?.affects?.type ?? "");
       const targeted =
         a.type === "attack" || ["creature", "enemy", "ally", "any"].includes(affects);
@@ -287,6 +302,21 @@ export function snapshot(
         aims,
         imposes: a.type === "save",
       });
+      // "Melee or Ranged Attack": the same attack from a distance is a choice of its own.
+      const far = a.type === "attack" ? rangedForm(item, a) : null;
+      if (far) {
+        const farKey = `a${snaps.length + 1}`;
+        snaps.push({
+          ...snaps[snaps.length - 1],
+          key: farKey,
+          label: `${label} (at range)`,
+          rangeFt: far.rangeFt,
+          melee: false,
+          mode: far.mode,
+        });
+        activities.set(farKey, a);
+        facts.push({ kind: a.type, rangeFt: far.rangeFt, aims, imposes: false });
+      }
       if (
         timing === "bonus" &&
         /disengage|dash/i.test(`${a.name} ${plain(item.system?.description?.value, 400)}`)

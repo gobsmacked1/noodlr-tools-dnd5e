@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.3
+
+- **Creatures step over the fallen.** With a character down in a doorway, everyone who wanted past him
+  stood still turn after turn: dnd5e refused the walk. Creatures at 0 hit points no longer bar the
+  way, and routes go around everyone dnd5e says does (neutral creatures too).
+- **Attacks that work in melee or at range are offered at both.** The Goblin Hexer kept running in with
+  a Hex Stick that strikes at 60 feet.
+- **Summoning spells are no longer offered to creatures** (Minor Illusion among them): they wait for
+  someone to place the result on the map, and cost the Hexer 40 seconds.
+- **Opportunity attacks and other yes/no prompts of a creature are answered** by the NPC model while no
+  GM is online.
+
 ## 0.12.2
 
 - **Undoing an escape restores the creature's own hit points.** With dnd5e set to roll NPC hit points,

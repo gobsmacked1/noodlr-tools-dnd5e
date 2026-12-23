@@ -6,6 +6,7 @@ import {
   healthState,
   isHelperActivity,
   plain,
+  rangedForm,
 } from "../src/snapshot";
 
 test("a two-handed weapon is not an option while a shield is equipped (when Midi enforces it)", () => {
@@ -36,6 +37,18 @@ test("an ammunition weapon is offered only with ammunition to load and no confir
     true,
     "no ammunition needed",
   );
+});
+
+test("a stat block's melee-or-ranged attack is also offered at range; a thrown weapon is not", () => {
+  const modes = [{ value: "oneHanded" }, { rule: true }, { value: "thrown" }];
+  const weapon = (type: string, value: number | null, attackModes = modes) => ({
+    system: { type: { value: type }, range: { value, reach: 5 }, attackModes },
+  });
+  const melee = { attack: { type: { value: "melee" } } };
+  assert.deepEqual(rangedForm(weapon("natural", 60), melee), { rangeFt: 60, mode: "thrown" });
+  assert.equal(rangedForm(weapon("simpleM", 20), melee), null, "a spear leaves the hand");
+  assert.equal(rangedForm(weapon("natural", null, [{ value: "oneHanded" }]), melee), null, "bite");
+  assert.equal(rangedForm(weapon("natural", 60), { attack: { type: { value: "ranged" } } }), null);
 });
 
 test("sheet prose reads as words: inline references rendered, markup dropped", () => {

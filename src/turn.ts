@@ -297,7 +297,8 @@ async function act(u: Use, snap: Snapshot): Promise<void> {
   if (!activity) return;
   const targetUuids = (u.targets ?? []).map((n) => snap.creatures.get(n)?.uuid).filter(Boolean);
   // A walk can stop short (a wall, a creature in the way): do not swing at what is out of reach.
-  const rangeFt = snap.npc.activities.find((a) => a.key === u.use)?.rangeFt;
+  const option = snap.npc.activities.find((a) => a.key === u.use);
+  const rangeFt = option?.rangeFt;
   const first = snap.creatures.get(u.targets?.[0] ?? "");
   if (rangeFt && first && gapFt(snap.token, first) > rangeFt) {
     log(
@@ -315,7 +316,13 @@ async function act(u: Use, snap: Snapshot): Promise<void> {
   const done = await Promise.race([
     (globalThis as any).MidiQOL.completeActivityUse(
       activity,
-      { midiOptions: { targetUuids, ignoreUserTargets: true, workflowOptions: { ...HANDS_FREE } } },
+      {
+        midiOptions: {
+          targetUuids,
+          ignoreUserTargets: true,
+          workflowOptions: { ...HANDS_FREE, ...(option?.mode ? { attackMode: option.mode } : {}) },
+        },
+      },
       { configure: false },
       {},
     ),

@@ -157,12 +157,28 @@ function onBotDialog(app: any): void {
       pick?.click();
       return;
     }
+    // "Goblin Hexer | Opportunity Attack" [Pause / Yes / No]: an automation asks its owner.
+    if (list.some((b) => /^yes$/i.test(label(b))) && list.some((b) => /^no$/i.test(label(b)))) {
+      void chooseOnBot(app, name, title, list);
+      return;
+    }
     if (/ChoiceDialog$/.test(name) && list.length) {
       void chooseOnBot(app, name, title, list);
       return;
     }
     log(`unattended: a dialog nobody answers: ${name} "${title}" [${list.map(label).join(" / ")}]`);
   }, 800);
+}
+
+/** Tick the first choice of every radio group left empty: such a form ignores its buttons otherwise. */
+function fillRequired(app: any): void {
+  const radios = [
+    ...(app?.element?.querySelectorAll?.('input[type="radio"]') ?? []),
+  ] as HTMLInputElement[];
+  for (const name of new Set(radios.map((r) => r.name))) {
+    const group = radios.filter((r) => r.name === name);
+    if (!group.some((r) => r.checked)) group[0].click();
+  }
 }
 
 /**
@@ -175,8 +191,11 @@ async function chooseOnBot(
   title: string,
   list: HTMLButtonElement[],
 ): Promise<void> {
-  const options = list.map(label).filter((l) => !/^(cancel|close)$/i.test(l));
-  const who = game.combat?.combatant?.actor?.name ?? "the creature";
+  const options = list.map(label).filter((l) => !/^(cancel|close|pause)$/i.test(l));
+  // A yes/no prompt names whose it is ("Goblin Hexer | Opportunity Attack"), often not whose turn it is.
+  const [owner, about] = title.includes(" | ") ? title.split(" | ") : [null, title];
+  const who = owner ?? game.combat?.combatant?.actor?.name ?? "the creature";
+  fillRequired(app);
   let pick: string | null;
   try {
     const reply: string = await game.modules.get("noodlr")?.api?.llm?.complete?.({
@@ -189,7 +208,7 @@ async function chooseOnBot(
         },
         {
           role: "user",
-          content: `${who} is using ${title}. Options:\n${options.map((o) => `- ${o}`).join("\n")}`,
+          content: `${owner ? `${who} may use ${about}` : `${who} is using ${about}`}. Options:\n${options.map((o) => `- ${o}`).join("\n")}`,
         },
       ],
       maxTokens: 200,

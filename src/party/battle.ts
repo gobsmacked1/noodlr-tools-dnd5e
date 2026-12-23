@@ -33,6 +33,18 @@ interface Ground {
   centre: (c: Cell) => { x: number; y: number };
 }
 
+/** Whether dnd5e stops walks at other creatures (its "movement automation" setting). */
+function tokensBlock(): boolean {
+  try {
+    return (
+      game.settings.get("dnd5e", "movementAutomation") === "full" &&
+      typeof (globalThis as any).canvas?.tokens?.isOccupiedGridSpaceBlocking === "function"
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** The ground around a creature: where it can walk, and where it may stop. Null off the canvas. */
 export function groundOf(doc: any): Ground | null {
   const scene = doc?.parent;
@@ -67,10 +79,26 @@ export function groundOf(doc: any): Ground | null {
   const on = (list: any[], c: Cell) =>
     list.some((t) => overlaps({ x: c.i * g, y: c.j * g, width: w, height: h }, stands(t), g));
   // A fallen creature's space can be crossed (dead, or at 0 hit points).
-  const up = foes.filter((t: any) => {
-    const hp = t.actor.system?.attributes?.hp;
-    return !(Number(hp?.max) > 0 && Number(hp?.value) <= 0);
-  });
+  const isDown = (t: any) => {
+    const hp = t.actor?.system?.attributes?.hp;
+    return Number(hp?.max) > 0 && Number(hp?.value) <= 0;
+  };
+  const up = foes.filter((t: any) => !isDown(t));
+  const down = others.filter(isDown);
+  // dnd5e stops a walk at creatures by its own rules (neutral ones too; not tiny or far larger ones):
+  // plan with the same answer, or the walk is refused where the plan went on. It also stops at a
+  // fallen creature that carries no "unconscious" status, so walk() turns its test off.
+  const systemBlocks = tokensBlock() ? canvas.tokens : null;
+  const k = Math.floor((Number(doc._source.elevation) || 0) / ft + 1e-8);
+  const barred = (c: Cell): boolean => {
+    if (!systemBlocks || !doc.object) return on(up, c);
+    if (!on(others, c) || on(down, c)) return false;
+    for (let x = 0; x < w; x++)
+      for (let y = 0; y < h; y++)
+        if (systemBlocks.isOccupiedGridSpaceBlocking({ i: c.j + y, j: c.i + x, k }, doc.object))
+          return true;
+    return false;
+  };
   const start = { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
   // The margin around the map is not ground: nobody walks out into it. A creature that stands there
   // already may cross it, but only stops on the map.
@@ -88,7 +116,7 @@ export function groundOf(doc: any): Ground | null {
     ft,
     centre,
     stand: (c) => onMap(c) && !on(others, c),
-    field: fieldFrom(grid, start, HORIZON, (c) => (outside || onMap(c)) && !on(up, c)),
+    field: fieldFrom(grid, start, HORIZON, (c) => (outside || onMap(c)) && !barred(c)),
   };
 }
 
@@ -134,7 +162,11 @@ async function walk(gr: Ground, path: Cell[]): Promise<number> {
   if (path.length < 2) return 0;
   const { doc, g } = gr;
   const points = path.slice(1).map((c) => ({ x: c.i * g, y: c.j * g }));
-  await Promise.race([doc.move(points), new Promise((r) => setTimeout(r, 12_000))]);
+  // The way was planned around everyone who bars it; dnd5e's own test would also stop at the fallen.
+  await Promise.race([
+    doc.move(points, { constrainOptions: { ignoreTokens: true } }),
+    new Promise((r) => setTimeout(r, 12_000)),
+  ]);
   const end = { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
   const at = path.findIndex((c) => key(c) === key(end));
   return (at >= 0 ? at : (gr.field.steps.get(key(end)) ?? path.length - 1)) * gr.ft;

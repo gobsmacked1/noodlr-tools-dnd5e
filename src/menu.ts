@@ -16,6 +16,8 @@ export interface ActivitySnap {
   /** Feet; null when the activity has no reach to speak of (self, touch-less utilities). */
   rangeFt: number | null;
   /** A melee attack or touch: it needs a clear walk up to the target. */
+  /** dnd5e attack mode to use, when not the weapon's own default ("thrown"). */
+  mode?: string;
   melee?: boolean;
   /** Needs a creature to target (attacks, single-target spells and heals). */
   targeted: boolean;
