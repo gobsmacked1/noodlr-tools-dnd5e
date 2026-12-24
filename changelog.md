@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.3
+
+- **No free spells for creatures.** Some spells are stored as a casting that spends the slot and a later
+  step that spends nothing; only the casting is offered.
+- A creature is told which of its weapons it cannot use now (a bow behind a shield, no arrows) instead
+  of trying them and losing its turn to a careful default.
+- A creature that backs away before it attacks stays within range of its target.
+- A creature shut off from the fight, in a closed room for one, waits without a model call.
+
 ## 0.13.2
 
 - **An attack gives a hidden creature away**, as the 2024 rules have it. A goblin could shoot at the

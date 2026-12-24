@@ -73,6 +73,8 @@ export interface NpcSnap {
   activities: ActivitySnap[];
   /** Multiattack text when the sheet has one: lets one action make several attacks. */
   multiattack: string | null;
+  /** Weapons on the sheet it cannot use now (a bow behind a shield, no arrows): said, or it tries. */
+  unusable?: string[];
   creatures: CreatureSnap[];
   /** Ways out of the fight it is offered this turn (morale.ts). */
   morale?: { flee: boolean; surrender: boolean; mercy: boolean };
@@ -324,6 +326,7 @@ export function describeMenu(npc: NpcSnap): string {
     lines.push("- (no attack you can make: nothing in reach to use, or no ammunition)");
   }
   if (npc.multiattack) lines.push(`- multiattack: ${npc.multiattack}`);
+  if (npc.unusable?.length) lines.push(`- (not usable now: ${npc.unusable.join(", ")})`);
   lines.push(
     "- dash: move up to twice your speed this turn",
     "- dodge: take the Dodge action",

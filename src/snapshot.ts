@@ -147,6 +147,19 @@ export function hasResources(activity: any): boolean {
   return false;
 }
 
+/**
+ * A later step of a spell, not a casting of its own: Aid is a "cast" that spends the slot and a "heal"
+ * that spends nothing. Used on its own it is a free spell (an emulated Cleric healed the party thirteen
+ * times with it, 2026-12-23).
+ */
+export function isFollowUpStep(activity: any): boolean {
+  const item = activity?.item;
+  if (item?.type !== "spell" || !(Number(item.system?.level) > 0)) return false;
+  if (activity.consumption?.spellSlot !== false) return false;
+  const all = item.system.activities?.contents ?? [...(item.system.activities ?? [])];
+  return all.some((a: any) => a !== activity && a.consumption?.spellSlot === true);
+}
+
 function rangeFt(activity: any): number | null {
   const item = activity.item;
   if (activity.type === "attack") {
@@ -237,6 +250,7 @@ export function snapshot(
   }
   const activities = new Map<string, any>();
   const snaps: ActivitySnap[] = [];
+  const unusable = new Set<string>();
   const facts: RoleFacts["activities"] = [];
   let multiattack: string | null = null;
   let slippery = false;
@@ -256,8 +270,14 @@ export function snapshot(
       const timing = timingOf(a);
       if (timing === "other" || a.canUse === false || isHelperActivity(a) || !hasResources(a))
         continue;
-      if (a.type === "attack" && !canFireUnattended(item, midiConfig)) continue;
-      if (a.type === "attack" && blockedByShield(item, actor, midiConfig)) continue;
+      if (isFollowUpStep(a)) continue;
+      if (
+        a.type === "attack" &&
+        (!canFireUnattended(item, midiConfig) || blockedByShield(item, actor, midiConfig))
+      ) {
+        unusable.add(item.name);
+        continue;
+      }
       // Area effects need a template placed on the map; not offered yet.
       if (a.target?.template?.type) continue;
       // Nor what has to be summoned: it waits for someone to place it (Minor Illusion, 40 s).
@@ -428,6 +448,7 @@ export function snapshot(
     conditions: statusNames(actor),
     activities: snaps,
     multiattack,
+    unusable: [...unusable],
     creatures: creatureSnaps,
     canHelp:
       tier.items &&

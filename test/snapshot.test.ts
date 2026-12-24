@@ -4,6 +4,7 @@ import {
   blockedByShield,
   canFireUnattended,
   healthState,
+  isFollowUpStep,
   isHelperActivity,
   plain,
   rangedForm,
@@ -37,6 +38,22 @@ test("an ammunition weapon is offered only with ammunition to load and no confir
     true,
     "no ammunition needed",
   );
+});
+
+test("a spell's later step is not a spell for free; a spell that never spends a slot is itself", () => {
+  const spell = (level: number, slots: boolean[]) => {
+    const item: any = { type: "spell", system: { level } };
+    item.system.activities = {
+      contents: slots.map((spellSlot) => ({ item, consumption: { spellSlot } })),
+    };
+    return item.system.activities.contents;
+  };
+  const [cast, heal] = spell(2, [true, false]);
+  assert.equal(isFollowUpStep(cast), false);
+  assert.equal(isFollowUpStep(heal), true, "Aid's healing step");
+  assert.equal(isFollowUpStep(spell(1, [false])[0]), false, "its only step");
+  assert.equal(isFollowUpStep(spell(0, [true, false])[1]), false, "a cantrip costs nothing");
+  assert.equal(isFollowUpStep({ item: { type: "weapon", system: {} } }), false);
 });
 
 test("a stat block's melee-or-ranged attack is also offered at range; a thrown weapon is not", () => {

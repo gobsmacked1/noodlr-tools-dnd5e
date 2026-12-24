@@ -191,12 +191,22 @@ export async function walkToStrike(
   return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand));
 }
 
-/** Walk away from `other`: the farthest square from it within `speedFt`. Returns the feet walked. */
-export async function walkAway(doc: any, other: any, speedFt: number): Promise<number> {
+/**
+ * Walk away from `other`: the farthest square from it within `speedFt`, of those from which `keep` can
+ * still be struck when it means to attack afterwards. Returns the feet walked.
+ */
+export async function walkAway(
+  doc: any,
+  other: any,
+  speedFt: number,
+  keep?: { target: any; rangeFt: number; melee: boolean },
+): Promise<number> {
   const gr = groundOf(doc);
   if (!gr) return 0;
   const budget = Math.floor(speedFt / gr.ft);
-  const target = bestWithin(gr.field, budget, gr.stand, (c) => -feet(gr, c, other));
+  const fits = (c: Cell) =>
+    gr.stand(c) && (!keep || strikes(gr, c, keep.target, keep.rangeFt, keep.melee));
+  const target = bestWithin(gr.field, budget, fits, (c) => -feet(gr, c, other));
   return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand));
 }
 
@@ -235,6 +245,12 @@ function wayOut(doc: any): { gr: Ground; path: Cell[] } | null {
 }
 
 export const canGetAway = (doc: any): boolean => wayOut(doc) !== null;
+
+/** Whether it can walk up to any of these creatures, however far it is. */
+export function canReachAny(doc: any, others: any[]): boolean {
+  const gr = groundOf(doc, WAY_OUT);
+  return !gr || others.some((o) => feetToStrike(gr, o, gr.ft, true) !== null);
+}
 
 /** Run for the edge: the feet still to go after this walk (0 = there), or null with no way out. */
 export async function runForEdge(doc: any, speedFt: number): Promise<number | null> {

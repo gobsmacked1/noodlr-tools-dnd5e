@@ -12,7 +12,7 @@ import { loreFor, loreParagraph, loreWithin } from "./lore";
 import { describeMenu, fallbackChoice, validateChoice, type Choice, type Use } from "./menu";
 import { runOutcome } from "./outcomes";
 import { NPC_SYSTEM, npcTurnPrompt, parseReply } from "./prompt";
-import { canGetAway, runForEdge, walkAway, walkToStrike } from "./party/battle";
+import { canGetAway, canReachAny, runForEdge, walkAway, walkToStrike } from "./party/battle";
 import { nearestFree, stands, wallBetween } from "./reach";
 import { moraleOn, npcModel, npcTurnsOn } from "./settings";
 import { natureOf, snapshot, type Snapshot } from "./snapshot";
@@ -86,6 +86,15 @@ export async function takeTurn(
     yields,
   });
   if (!snap) return false;
+  // Shut off from the fight (in a closed room, say) with nobody in view: nothing to decide, and no
+  // model call spent on it every round.
+  if (!snap.npc.creatures.some((c) => c.side === "enemy")) {
+    const others = foesOf(combatant.token);
+    if (others.length && !canReachAny(combatant.token, others)) {
+      log(`${snap.npc.name}: shut off from the fight; waits`);
+      return true;
+    }
+  }
   // Running is a choice only for a creature that can get off the map.
   if (snap.npc.morale?.flee && !canGetAway(combatant.token)) snap.npc.morale.flee = false;
 
@@ -178,19 +187,17 @@ function facesParty(combat: any, doc: any, perceives: (a: any, b: any) => boolea
     .every((c: any) => !wallBetween(doc, c.token) && perceives(doc, c.token));
 }
 
-/** The nearest creature of the other side in the fight, seen or not: where the fighting is. */
-function nearestFoe(doc: any): any | null {
+/** The standing creatures of the other side in the fight, seen or not, nearest first. */
+function foesOf(doc: any): any[] {
   const combat = game.combats?.find((c: any) =>
     c.combatants.some((x: any) => x.tokenId === doc.id),
   );
   const standing = (t: any) => Number(t.actor.system?.attributes?.hp?.value) > 0;
-  return (
-    [...(combat?.combatants ?? [])]
-      .map((c: any) => c.token)
-      .filter((t: any) => t?.actor && Number(t.disposition) * Number(doc.disposition) < 0)
-      .filter(standing)
-      .sort((a: any, b: any) => gapFt(doc, a) - gapFt(doc, b))[0] ?? null
-  );
+  return [...(combat?.combatants ?? [])]
+    .map((c: any) => c.token)
+    .filter((t: any) => t?.actor && Number(t.disposition) * Number(doc.disposition) < 0)
+    .filter(standing)
+    .sort((a: any, b: any) => gapFt(doc, a) - gapFt(doc, b));
 }
 
 async function takeDodge(actor: any): Promise<void> {
@@ -311,7 +318,11 @@ async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): Promise
   // One turn's movement, spent before and after the action.
   let left = speed;
   const go = async (m: NonNullable<Choice["move"]>) => {
-    left -= await move(snap, m, left, reachFor(c.action), meleeFor(c.action));
+    // Backing off before an attack: not out of its own range (the Hexer did, and held its attack).
+    const target = m.awayFrom && m.when === "before" && mark ? snap.creatures.get(mark) : null;
+    const reach = { rangeFt: reachFor(c.action), melee: meleeFor(c.action) };
+    const keep = target ? { target, ...reach } : undefined;
+    left -= await move(snap, m, left, reach.rangeFt, reach.melee, keep);
   };
   // It chose a target it has to walk to: walk there first, whether or not it said so.
   const mark = c.action.attacks?.[0]?.targets?.[0] ?? c.action.targets?.[0];
@@ -323,7 +334,7 @@ async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): Promise
   // A dash with nobody in view had nowhere to go: it makes for the fighting it hears.
   const foe =
     c.action.use === "dash" && !c.move && !snap.npc.creatures.some((x) => x.side === "enemy")
-      ? nearestFoe(snap.token)
+      ? (foesOf(snap.token)[0] ?? null)
       : null;
   if (foe)
     await step("closing in", () =>
@@ -461,13 +472,14 @@ async function move(
   speedFt: number,
   reachFt: number,
   melee: boolean,
+  keep?: { target: any; rangeFt: number; melee: boolean },
 ): Promise<number> {
   const doc = snap.token;
   const other = snap.creatures.get(m.toward ?? m.awayFrom ?? "");
   if (!other?.object || !doc.object || speedFt <= 0) return 0;
   const walked = m.toward
     ? await walkToStrike(doc, other, { rangeFt: reachFt, melee, speedFt })
-    : await walkAway(doc, other, speedFt);
+    : await walkAway(doc, other, speedFt, keep);
   if (walked) await settleOnGrid(doc);
   return walked;
 }
