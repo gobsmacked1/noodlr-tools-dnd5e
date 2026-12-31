@@ -7,6 +7,7 @@ import { watchReactionBanter } from "./banter";
 import { decideAmbushes, watchSceneActivation } from "./ambush";
 import { watchCommands } from "./commanded";
 import { MODULE_ID, log, warn } from "./constants";
+import { watchDeeds } from "./deeds";
 import { forceDoorVerb, pickLockVerb, searchVerb, setDoorDcs, watchDoorDcs } from "./doors";
 import { clearTimed, watchExpiry } from "./effects";
 import { handleDealing, watchDealings, type DealingRequest } from "./dealings";
@@ -109,6 +110,7 @@ Hooks.once("ready", () => {
   watchRally();
   watchRoles();
   watchCommands();
+  watchDeeds();
   watchLeaders(tellNews);
   // The first canvasReady of a session fires before `ready`, and right after `ready` this client may
   // not yet count as the active GM: set the active scene's door DCs a few seconds in.

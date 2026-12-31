@@ -6,7 +6,9 @@
 // plays the creatures; a reload in mid-fight only costs the current orders.
 
 import { MODULE_ID, log, warn } from "./constants";
+import { deedsIn, looksOf } from "./deeds";
 import { gapFt } from "./help";
+import { knownFoes } from "./knowledge";
 import {
   LEADER_SYSTEM,
   elect,
@@ -191,21 +193,22 @@ async function plot(combat: any, combatant: any): Promise<Plotted | null> {
   const band = membersFor(leader, snap, combat);
   if (!foes.length || !band.size) return null;
   const foeLines = foes.map((f) => {
-    const near = [...band]
-      .filter(([, t]) => gapFt(t, snap.creatures.get(f.name)) <= 5)
-      .map(([n]) => n);
-    return `- ${f.name}: ${f.distanceFt} ft from you, ${f.state}${f.caster ? ", casts spells" : ""}${f.conditions.length ? `, ${f.conditions.join(", ")}` : ""}${f.totalCover ? ", behind cover from you" : ""}${near.length ? `; next to ${near.join(", ")}` : ""}`;
+    const doc = snap.creatures.get(f.name);
+    const near = [...band].map(([n, t]) => `${n} ${gapFt(t, doc)} ft`);
+    const looks = doc?.actor ? looksOf(doc.actor, deedsIn(combat.id, doc.actor.uuid)) : "";
+    return `- ${f.name}: ${looks ? `${looks}; ` : ""}${f.distanceFt} ft from you, ${f.state}${f.caster ? ", casts spells" : ""}${f.conditions.length ? `, ${f.conditions.join(", ")}` : ""}${f.totalCover ? ", behind cover from you" : ""}${near.length ? `; from your band: ${near.join(", ")}` : ""}`;
   });
   const bandLines = [...band].map(([n, t]) => {
     const { role } = roleOf(t);
     return `- ${n}: ${role} (${ROLE_SUMMARY[role]}), ${healthState(t.actor.system?.attributes?.hp)}, ${gapFt(leader, t)} ft from you${has(t, "hiding", "hidden") ? ", hidden" : ""}${armsOf(t)}${tricksOf(t)}`;
   });
   const last = commands.get(combat.id)?.words;
+  const known = await knownFoes(leader, `combat:${combat.id}`);
   const messages: { role: "system" | "user" | "assistant"; content: string }[] = [
     { role: "system", content: LEADER_SYSTEM },
     {
       role: "user",
-      content: `You are ${snap.npc.name} (${roleOf(leader).role}), ${snap.npc.state}${armsOf(leader)}${tricksOf(leader) || "; you have weapons only: no spells, no healing"}.\nHow you think (${snap.tier.label} mind): ${snap.tier.mind}\n\nFoes you can see:\n${foeLines.join("\n")}\n\nYour band:\n${bandLines.join("\n")}${last ? `\n\nYour last orders were: ${last}. Did they work?` : ""}\n\nYour orders for this round?`,
+      content: `You are ${snap.npc.name} (${roleOf(leader).role}), ${snap.npc.state}${armsOf(leader)}${tricksOf(leader) || "; you have weapons only: no spells, no healing"}.\nHow you think (${snap.tier.label} mind): ${snap.tier.mind}\n\nFoes you can see:\n${foeLines.join("\n")}${known.length ? `\nWhat you have worked out about some of them:\n${known.map((x) => `- ${x}`).join("\n")}` : ""}\n\nYour band:\n${bandLines.join("\n")}${last ? `\n\nYour last orders were: ${last}. Did they work?` : ""}\n\nYour orders for this round?`,
     },
   ];
   const until = Date.now() + PLAN_MS;

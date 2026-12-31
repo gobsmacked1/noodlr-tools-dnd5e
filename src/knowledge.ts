@@ -124,6 +124,18 @@ export function knowledgeWithin(
   ]);
 }
 
+/** Whom it has sized up already in this fight, without the rules texts; fetches nothing. */
+export async function knownFoes(token: any, scope: string): Promise<string[]> {
+  const hit = cache.get(`${scope}|${token?.uuid}`);
+  if (!hit) return [];
+  const none: Knowledge = { own: [], foes: [] };
+  const k = await Promise.race([
+    hit,
+    new Promise<Knowledge>((r) => setTimeout(() => r(none), 500)),
+  ]);
+  return k.foes.map((x) => x.split("\n")[0]);
+}
+
 export function forgetKnowledge(scope: string): void {
   for (const key of cache.keys()) if (key.startsWith(`${scope}|`)) cache.delete(key);
 }
