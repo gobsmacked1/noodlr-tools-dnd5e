@@ -8,6 +8,9 @@ import { overlaps, stands } from "../reach";
 import { type Field, bestWithin, cut, fieldFrom, nearestGood, wayTo } from "./field";
 import { type Cell, type Grid, key } from "./grid";
 
+/** How far off its square a token may stand and still count as on it (less than half a square). */
+export const OFF_SQUARE_FT = 2;
+
 /** How far ahead a route is looked for (200 ft on a 5-ft grid): several turns' walk. */
 const HORIZON = 40;
 
@@ -135,7 +138,7 @@ function feet(gr: Ground, c: Cell, other: any): number {
 
 /** Whether it could strike `other` from `c`: in range, and no wall between (none that blocks sight, for a ranged attack). */
 function strikes(gr: Ground, c: Cell, other: any, rangeFt: number, melee: boolean): boolean {
-  if (feet(gr, c, other) > rangeFt) return false;
+  if (feet(gr, c, other) > rangeFt + OFF_SQUARE_FT) return false;
   const o = size(other);
   const type = melee ? "move" : "sight";
   const backend = (CONFIG as any).Canvas?.polygonBackends?.[type];
@@ -179,9 +182,12 @@ async function walk(gr: Ground, path: Cell[]): Promise<number> {
   // on its way behind a wall stopped in front of it (2026-12-30). Then on, square by square. A walk
   // stopped for any other reason (a trap, a creature that holds it) stays stopped.
   const cut = here();
-  if (doc.movement?.constrained && cut >= 0 && cut < path.length - 1) {
-    const spot = (k: number) => [{ x: path[k].i * g, y: path[k].j * g }];
-    if (!onSquare()) await go(spot(cut), { constrainOptions: { ignoreWalls: true } });
+  const stopped = Boolean(doc.movement?.constrained);
+  const spot = (k: number) => [{ x: path[k].i * g, y: path[k].j * g }];
+  // Stopped between squares, on the very last one too: onto the square of its way that it had reached.
+  if (cut >= 0 && !onSquare())
+    await go(spot(cut), { constrainOptions: { ignoreWalls: true, ignoreTokens: true } });
+  if (stopped && cut >= 0) {
     for (let k = cut + 1; k < path.length && onSquare() && here() === k - 1; k++) await go(spot(k));
   }
   const at = here();

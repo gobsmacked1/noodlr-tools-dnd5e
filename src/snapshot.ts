@@ -4,13 +4,14 @@
 
 import { bestAim, type Aim, type Area, type Point, type Target } from "./area";
 import { MODULE_ID } from "./constants";
+import { gapFt } from "./help";
 import { advise } from "./doctrine";
 import { SELF, type ActivitySnap, type CreatureSnap, type NpcSnap } from "./menu";
 import { moraleOptions, type Nature } from "./morale";
 import { feetToCover, feetToStrike, groundOf } from "./party/battle";
 import { stands } from "./reach";
 import { classify, type Role } from "./roles";
-import { areaOf, readSheet, type MidiConfig, type SheetOption } from "./sheet";
+import { areaOf, onlyOn, readSheet, typeOf, type MidiConfig, type SheetOption } from "./sheet";
 import { speedOf, tierFor, tierInfo, type Tier } from "./tiers";
 
 export {
@@ -125,6 +126,12 @@ export function totalCover(attacker: any, target: any, activity?: any): boolean 
   }
 }
 
+const compass = (from: Point, to: Point): string => {
+  const deg = ((Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI + 360) % 360;
+  const WAYS = ["east", "south-east", "south", "south-west", "west", "north-west", "north"];
+  return [...WAYS, "north-east"][Math.round(deg / 45) % 8];
+};
+
 /** The middle of a token in feet, from where it stands. */
 function feetPoint(doc: any): Point {
   const g = Number(doc.parent?.grid?.size) || 100;
@@ -147,10 +154,12 @@ export function aimArea(token: any, activity: any, others: any[]): Aimed | null 
   const read = areaOf(activity);
   if (!read) return null;
   const mine = Number(token.disposition);
+  const only = onlyOn(activity.item, activity);
   const targets: Target[] = [];
   const byId = new Map<string, any>();
   for (const t of others) {
     if (Number(t.actor?.system?.attributes?.hp?.value) <= 0) continue;
+    if (only && !only.includes(typeOf(t.actor))) continue;
     const d = Number(t.disposition);
     byId.set(t.id, t);
     // A friend caught counts double against it; a bystander is worth sparing too.
@@ -341,6 +350,7 @@ export function snapshot(
       blocked: !r.totalCover && r.blocked.length ? r.blocked : undefined,
       state: healthState(r.t.actor.system?.attributes?.hp),
       conditions: statusNames(r.t.actor),
+      type: typeOf(r.t.actor),
       untargetable,
       insisted: insistHere && id === insist ? true : undefined,
       feared:
@@ -385,6 +395,24 @@ export function snapshot(
   const hideFt =
     ground && watchers.length ? feetToCover(ground, watchers, speedFt * dashes) : undefined;
 
+  // An option that works on none of the enemies in view (Turn Undead against goblins) is left out.
+  const usable = snaps.filter(
+    (s) =>
+      !s.only ||
+      creatureSnaps.some((c) => c.side === "enemy" && c.type && s.only!.includes(c.type)),
+  );
+  // With no enemy in view it still hears where the fight is: a Fighter ran to and fro for thirteen rounds
+  // (2026-12-31), because nothing told him.
+  const inView = creatureSnaps.some((c) => c.side === "enemy" && c.state !== "down");
+  const away = inView
+    ? undefined
+    : watchers
+        .map((t: any) => ({ t, ft: gapFt(token, t) }))
+        .sort((a: any, b: any) => a.ft - b.ft)[0];
+  const fighting = away
+    ? { direction: compass(feetPoint(token), feetPoint(away.t)), feet: away.ft }
+    : undefined;
+
   const set = roleOf(token);
   const { role, leader } = set;
   const spell = [...(actor.concentration?.items ?? [])][0]?.name;
@@ -394,7 +422,8 @@ export function snapshot(
     role: leader ? `${role}, leader` : role,
     state: healthState(sys.attributes?.hp),
     conditions: statusNames(actor),
-    activities: snaps,
+    activities: usable,
+    fighting,
     multiattack: sheet.multiText,
     multi: sheet.multi,
     bonusMoves: sheet.bonusMoves,

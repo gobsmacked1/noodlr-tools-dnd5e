@@ -7,9 +7,11 @@ import {
   type ActivitySnap,
   type NpcSnap,
 } from "../src/menu";
+import { stoodDown } from "../src/aggression";
+import { bestAim } from "../src/area";
 import { sheetText } from "../src/prose";
 import { clash, commonActions, extraAttack, parseMultiattack } from "../src/rules";
-import { readSheet, volleysOf } from "../src/sheet";
+import { onlyOn, readSheet, volleysOf } from "../src/sheet";
 
 const hero = (level: number): any => ({
   type: "character",
@@ -291,6 +293,95 @@ test("an area is open by the walk to it, not by the distance", () => {
     assert.throws(() => validateChoice(cast, at(walk)), /catch nobody/, "30 ft off, behind a wall");
     assert.match(describeMenu(at(walk)), /nobody in reach this turn/);
   }
+});
+
+test("an area leaves its caster out with a foe right beside it", () => {
+  const self = { x: 52.5, y: 52.5 };
+  const targets = [
+    { id: "foe", at: { x: 57.5, y: 52.5 }, worth: 1 },
+    { id: "self", at: self, worth: -2 },
+  ];
+  for (const area of [
+    { shape: "cube" as const, size: 20, width: 5, range: 60 },
+    { shape: "sphere" as const, size: 20, width: 5, range: 150 },
+  ])
+    assert.deepEqual(bestAim(area, self, targets)?.hits, ["foe"], area.shape);
+});
+
+test("in range with no aim worth it, an area is not said to be a walk away", () => {
+  const n: NpcSnap = {
+    ...boss,
+    activities: [
+      act("f1", "Fireball", {
+        targeted: false,
+        rangeFt: null,
+        area: { shape: "sphere", sizeFt: 20, reachFt: 170, fromFt: 150, walkFt: 0, hits: [] },
+      }),
+    ],
+  };
+  assert.throws(() => validateChoice({ action: { use: "f1" } }, n), /catch nobody/);
+});
+
+test("nobody idles or strikes the fallen; a party still coming has not stood down", () => {
+  assert.equal(validateChoice({ action: { use: "none" } }, boss).action.use, "dodge");
+  assert.equal(
+    validateChoice({ action: { use: "none" } }, { ...boss, creatures: [] }).action.use,
+    "none",
+  );
+  const fallen: NpcSnap = { ...boss, creatures: [foe("PT Monk", 5, { state: "down" })] };
+  assert.throws(() => validateChoice({ action: strike("a1", "PT Monk") }, fallen), /down already/);
+  assert.equal(stoodDown(2, undefined), false);
+  assert.equal(stoodDown(3, undefined), true);
+  assert.equal(stoodDown(3, 2), false);
+  assert.equal(stoodDown(4, 2), true);
+});
+
+test("what works on one kind of creature is used on that kind", () => {
+  const on = (item: string, a: object = {}) => onlyOn({ name: item }, a);
+  assert.deepEqual(on("Hold Person"), ["humanoid"]);
+  assert.deepEqual(on("Channel Divinity", { name: "Turn Undead" }), ["undead"]);
+  assert.deepEqual(on("Divine Smite", { name: "vs Fiends or Undead" }), ["fiend", "undead"]);
+  const said = (special: string) => ({ target: { affects: { special } } });
+  assert.deepEqual(on("Coldheart", said("A Beast or Humanoid you can see")), ["beast", "humanoid"]);
+  assert.equal(on("Hibernation", said("Not undead or immune to being charmed")), null);
+  assert.equal(on("Hold Monster"), null);
+  assert.equal(on("Call the Rabid Beast", { name: "Bite" }), null);
+
+  const n: NpcSnap = {
+    ...boss,
+    activities: [act("h1", "Hold Person", { weapon: undefined, rangeFt: 60, only: ["humanoid"] })],
+    creatures: [foe("Guard", 20, { type: "humanoid" }), foe("Worg", 10, { type: "fey" })],
+  };
+  assert.equal(validateChoice({ action: strike("h1", "Guard") }, n).action.use, "h1");
+  assert.throws(() => validateChoice({ action: strike("h1", "Worg") }, n), /not meant for Worg/);
+  assert.match(describeMenu(n), /works only on: humanoid/);
+});
+
+test("a name for a key, or the second weapon for the first, is taken as it was meant", () => {
+  const pc: NpcSnap = {
+    ...boss,
+    multi: null,
+    activities: [
+      act("a1", "Longbow", { rangeFt: 150, melee: false }),
+      act("a2", "Fire Bolt", { label: "Fire Bolt [cantrip]", weapon: undefined, rangeFt: 120 }),
+      act("a3", "Shortsword", { light: true }),
+      act("b1", "Shortsword", { timing: "bonus", offhand: true, light: true }),
+    ],
+  };
+  const used = (use: string) =>
+    validateChoice({ action: strike(use, "PT Fighter") }, pc).action.use;
+  assert.equal(used("Longbow"), "a1");
+  assert.equal(used("fire bolt"), "a2");
+  assert.equal(used("b1"), "a3");
+  assert.throws(() => used("Greataxe"), /not one of your options/);
+});
+
+test("with no enemy in view the menu says where the fighting is", () => {
+  const lost: NpcSnap = { ...boss, creatures: [], fighting: { direction: "north", feet: 60 } };
+  assert.match(
+    describeMenu(lost),
+    /fighting is to the north, about 60 ft away: dash, with no move/,
+  );
 });
 
 test("a boon already at work is not offered again; an ended or passive one is no bar", () => {

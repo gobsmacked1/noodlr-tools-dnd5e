@@ -234,6 +234,8 @@ export async function leaderStep(
         !t.document.hidden &&
         t.actor &&
         !t.actor.hasPlayerOwner &&
+        // A chest is no one to talk to (a Bard wished one well, 2026-12-31).
+        Number(t.actor.system?.attributes?.hp?.max) > 0 &&
         !met.has(t.id) &&
         Math.max(Math.abs(t.document.x - doc.x), Math.abs(t.document.y - doc.y)) / f.g <=
           CONTACT_SQUARES,

@@ -1,5 +1,5 @@
 // Writes a playtest probe that tries the turn engine in Foundry without installing it:
-//   node scripts/build-turn-probe.mjs <out.js> areas|moves|heroes|second|menus [creature, creature…]
+//   node scripts/build-turn-probe.mjs <out.js> areas|moves|heroes|second|third|menus [creature, creature…]
 //
 // On a scene of its own (user, 2026-12-23: test creatures had been placed beside the party), which is
 // never activated: only this client looks at it. Everyone on it is a throwaway copy out of the Monster
@@ -409,6 +409,55 @@ async function probe(NoodlrTurn, PART, NAMES) {
         [ogre, other],
       );
       log.push(`   barbarian at ${barbarian._source.x / g},${barbarian._source.y / g}`);
+    }
+
+    // A foe standing off its square is still struck; a cube leaves its caster out with a foe beside it;
+    // Hold Person is for humanoids; with no enemy in view one runs to the fight, not to a friend.
+    if (PART === "third") {
+      const copy = (n, i, j) => bring("", n, i, j, 1, game.actors.getName(n).toObject());
+      const barbarian = await copy("PT Barbarian", 12, 9);
+      const cleric = await copy("PT Cleric", 6, 14);
+      const fighter = await copy("PT Fighter", 4, 26);
+      const hexer = await bring("mm", "Goblin Hexer", 7, 14, -1);
+      const ogre = await bring("mm", "Ogre", 13, 9, -1);
+      const friend = await bring("mm", "Knight", 20, 26, 1);
+      await fight([barbarian, cleric, fighter, hexer, ogre, friend]);
+      const name = (s, t) => [...s.creatures].find(([, d]) => d.id === t.id)[0];
+      await ogre.move({ x: 13.2 * g, y: 9.1 * g, action: "displace" }, { animate: false });
+      await sleep(500);
+      log.push(`ogre at ${ogre._source.x / g},${ogre._source.y / g}`);
+      await play(
+        barbarian,
+        (s) => ({ action: { use: "Greataxe", targets: [name(s, ogre)] } }),
+        "strike one off its square, by name",
+        [ogre],
+      );
+      await play(
+        hexer,
+        (s) => ({ action: { use: key(s, /^Faerie Fire/) } }),
+        "Faerie Fire with the Cleric beside it",
+        [cleric, hexer],
+      );
+      await take(cleric);
+      const offered = read(cleric).npc.activities.map((a) => a.label);
+      log.push(
+        `   cleric is offered: ${offered.filter((l) => /person|undead|guiding/i.test(l)).join(", ") || "none of them"}`,
+      );
+      // The Fighter sees his friend only; the goblin is the nearest of the fighting.
+      await take(fighter);
+      const s = NoodlrTurn.snapshot(
+        combat.combatants.find((c) => c.tokenId === fighter.id),
+        (_, t) => t.id === friend.id,
+        { yields: false },
+      );
+      log.push(`   fighter's menu: ${NoodlrTurn.describeMenu(s.npc).match(/\(No enemy.*/)?.[0]}`);
+      const c = NoodlrTurn.validateChoice(
+        { action: { use: "dash" }, move: { toward: "Knight" } },
+        s.npc,
+      );
+      await NoodlrTurn.carryOut(c, s, new AbortController().signal);
+      await sleep(800);
+      log.push(`   fighter from 4,26 to ${fighter._source.x / g},${fighter._source.y / g}`);
     }
 
     if (PART === "menus") {

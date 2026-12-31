@@ -94,16 +94,14 @@ export function bestAim(
       x: foes.reduce((n, f) => n + f.at.x, 0) / foes.length,
       y: foes.reduce((n, f) => n + f.at.y, 0) / foes.length,
     });
-    // Around each of these too, so that a friend at the edge can be left out.
+    // Around each of these too, so that a friend at the edge can be left out, or the caster itself with a
+    // foe right beside it: nearly the whole way from middle to edge, which for a cube is half its side
+    // (0.6 of the side put the foe outside: the Hexer's Faerie Fire "caught nobody", 2026-12-31).
+    const half = a.shape === "cube" ? a.size / 2 : a.size;
+    const around = [-0.85, -0.5, 0, 0.5, 0.85];
     for (const s of spots)
-      for (const [dx, dy] of [
-        [0, 0],
-        [0.6, 0],
-        [-0.6, 0],
-        [0, 0.6],
-        [0, -0.6],
-      ]) {
-        const at = { x: s.x + dx * a.size, y: s.y + dy * a.size };
+      for (const [dx, dy] of around.flatMap((x) => around.map((y) => [x, y]))) {
+        const at = { x: s.x + dx * half, y: s.y + dy * half };
         if (Math.hypot(at.x - self.x, at.y - self.y) <= a.range + EPS && clear(self, at))
           aims.push({ at, angle: 0 });
       }

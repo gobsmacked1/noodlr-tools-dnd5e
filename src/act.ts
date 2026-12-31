@@ -12,12 +12,14 @@ import {
   feetToStrike,
   groundOf,
   isUnseen,
+  OFF_SQUARE_FT,
   walkAway,
   walkToCover,
   walkToStrike,
 } from "./party/battle";
 import { nearestFree, stands } from "./reach";
 import { HIDE_DC } from "./rules";
+import { typeOf } from "./sheet";
 
 /** Per-use Midi options so an attack runs to the end with nobody at the keyboard. */
 const HANDS_FREE = {
@@ -179,14 +181,23 @@ export async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): 
   if (c.action.use === "disengage" || first)
     await step("disengaging", () => takeDisengage(snap.token));
 
+  // A dash after a friend on their feet with no enemy in view: it is looking for the fight, so there it goes.
+  const after = snap.npc.creatures.find((x) => x.name === c.move?.toward);
+  const astray = Boolean(
+    dashes && c.move && snap.npc.fighting && after?.side === "ally" && after.state !== "down",
+  );
+
   // It chose a target it has to walk to: walk there first, whether or not it said so.
   const key = c.action.attacks?.[0]?.use ?? c.action.use;
   const toWalk = snap.npc.creatures.find((x) => x.name === mark)?.walkFt?.[key] ?? 0;
   if (mark && toWalk > 0 && !(c.move?.when === "before" && c.move.toward === mark))
     await step("closing in", () => go({ toward: mark, when: "before" }));
-  else if (c.move?.when === "before") await step("moving", () => go(c.move!));
+  // Hiding is a walk of its own, to the cover the menu measured from here: a Worg backed off first and
+  // then had no way left to it (2026-12-31).
+  else if (c.move?.when === "before" && c.action.use !== "hide" && !astray)
+    await step("moving", () => go(c.move!));
   // A dash with nobody in view had nowhere to go: it makes for the fighting it hears.
-  if (dashes && !c.move && !snap.npc.creatures.some((x) => x.side === "enemy")) {
+  if (dashes && (!c.move || astray) && snap.npc.fighting) {
     const foe = foesOf(snap.token)[0];
     if (foe)
       await step("closing in", async () => {
@@ -213,7 +224,7 @@ export async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): 
   // The extra attack of a second Light weapon belongs to the attack it did not make.
   if (c.bonus && !first && !early && !(other && second?.offhand))
     await step("its bonus action", () => act(c.bonus!, t));
-  if (c.move?.when === "after") await step("moving", () => go(c.move!));
+  if (c.move?.when === "after" && !astray) await step("moving", () => go(c.move!));
 }
 
 /**
@@ -278,13 +289,16 @@ async function act(u: Use, t: Turn): Promise<void> {
 /** Get within range of `target` with the movement that is left; whether it is. */
 async function closeOn(t: Turn, target: any, rangeFt: number, melee: boolean): Promise<boolean> {
   const { token } = t.snap;
-  if (gapFt(token, target) <= rangeFt) return true;
+  // A token a little off its square (6 ft from the next one) is still beside it; Midi QoL has the last
+  // word. A Barbarian held two blows at a goblin right next to him (2026-12-31).
+  const near = () => gapFt(token, target) <= rangeFt + OFF_SQUARE_FT;
+  if (near()) return true;
   // Out of reach for this turn: it keeps its movement for whatever it does instead.
   const ground = groundOf(token);
   const need = ground ? feetToStrike(ground, target, rangeFt, melee) : null;
   if (need === null || need > t.left) return false;
   t.left -= await walkToStrike(token, target, { rangeFt, melee, speedFt: t.left });
-  return gapFt(token, target) <= rangeFt;
+  return near();
 }
 
 /** Use one option: on its targets, on another foe when the chosen one has fallen, or on an area. */
@@ -308,6 +322,10 @@ async function useOnce(u: Use, t: Turn, paid: boolean): Promise<boolean> {
       log(
         `${snap.npc.name}: ${o.label}: ${t.hit ? "its foe is down already" : "no hit"}; keeps it`,
       );
+      return false;
+    }
+    if (o.only && !o.only.includes(typeOf(t.hit.actor))) {
+      log(`${snap.npc.name}: ${o.label} does not work on ${t.hit.name}; keeps it`);
       return false;
     }
     targets = [t.hit];

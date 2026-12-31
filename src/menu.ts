@@ -53,6 +53,8 @@ export interface ActivitySnap {
   harm?: number;
   /** One use makes this many attacks (Eldritch Blast's beams). */
   volleys?: number;
+  /** The only creature types it works on (Hold Person: humanoids). */
+  only?: string[];
   /** A mark or curse on an enemy (Hunter's Mark, Hex): laid before the attacks it helps. */
   mark?: boolean;
   /** A smite: only right after a hit with a melee weapon or fist, on whoever was hit. */
@@ -90,6 +92,8 @@ export interface CreatureSnap {
   /** "unhurt", "hurt", "badly hurt", "down": what a creature can tell by looking. */
   state: string;
   conditions: string[];
+  /** Its creature type ("fey"). */
+  type?: string;
   /** Its size ("Small", "Medium"…), when this creature's mind notices sizes. */
   size?: string;
   /** It casts spells, when this creature's mind notices that. */
@@ -122,6 +126,8 @@ export interface NpcSnap {
   hideFt?: number | null;
   /** The spell it is concentrating on. */
   concentrating?: string;
+  /** With no enemy in view: which way the fighting is, and how far. */
+  fighting?: { direction: string; feet: number };
   /** Boons of its own already at work on it (Rage): not offered again. */
   active?: string[];
   /** It starts its turn prone and stands up first. */
@@ -175,6 +181,7 @@ export function reachable(a: ActivitySnap, c: CreatureSnap, speedFt: number): bo
 }
 
 function fits(a: ActivitySnap, c: CreatureSnap): boolean {
+  if (a.only && !(c.type && a.only.includes(c.type))) return false;
   return a.aims === "any" || a.aims === c.side;
 }
 
@@ -196,7 +203,8 @@ function areaOpen(a: ActivitySnap, npc: NpcSnap, budget: number): boolean {
   // By the walk, not the distance: a Hexer 30 ft from the Monk with a wall between lost its turn to a
   // Faerie Fire that could catch nobody (2026-12-30).
   const walk = a.area?.walkFt;
-  if (walk !== undefined) return walk !== null && walk <= budget;
+  // 0: in range already, and still no aim worth it (friends in the way).
+  if (walk !== undefined) return walk !== null && walk > 0 && walk <= budget;
   return npc.creatures.some(
     (c) => c.side === "enemy" && standing(c) && c.distanceFt <= a.area!.reachFt + budget,
   );
@@ -254,7 +262,19 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
     return c;
   };
   const byKey = new Map(npc.activities.map((a) => [a.key, a]));
-  const said = (u: any) => str(u?.use, 40).toLowerCase();
+  const said = (u: any) => str(u?.use, 80).toLowerCase();
+  // It wrote the name instead of the key ("Longbow"), or chose the second Light weapon's extra attack for
+  // its action: what it meant is plain, and asking again cost turns.
+  const byName = (want: string, timing: Timing) => {
+    const named = npc.activities.filter(
+      (a) =>
+        a.timing === timing &&
+        [a.label, a.label.replace(/ \[[^\]]*\]$/, ""), a.item].some(
+          (n) => n?.toLowerCase() === want,
+        ),
+    );
+    return named[0];
+  };
   const dashes =
     Number(said(raw?.action) === "dash") +
     Number(said(raw?.bonus) === "dash" && Boolean(npc.bonusMoves?.includes("dash")));
@@ -306,15 +326,21 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
       });
       return { use, attacks: fillAttacks(attacks, npc, budget) };
     }
-    const a = byKey.get(use);
+    const a = byKey.get(use) ?? byName(use, timing);
     if (!a) throw new Error(`"${u?.use}" is not one of your options`);
+    if (a.timing !== timing && a.offhand && timing === "action") {
+      const first = npc.activities.find(
+        (x) => x.timing === "action" && x.item === a.item && x.melee,
+      );
+      if (first) return checkUse({ ...u, use: first.key }, timing, within);
+    }
     if (a.timing !== timing)
       throw new Error(`${a.label} is not a${timing === "bonus" ? " bonus" : "n"} action`);
     if (a.area) {
       if (!areaOpen(a, npc, budget)) throw new Error(`${a.label} would catch nobody`);
-      return { use };
+      return { use: a.key };
     }
-    if (!a.targeted || a.afterHit) return { use };
+    if (!a.targeted || a.afterHit) return { use: a.key };
     const targets: string[] = (Array.isArray(u.targets) ? u.targets : [u.targets])
       .filter(Boolean)
       .map((t: unknown) => {
@@ -322,6 +348,7 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
         if (a.aims !== "enemy" && own.includes(str(t, 80).toLowerCase())) return SELF;
         const c = named(t);
         if (!fits(a, c)) throw new Error(`${a.label} is not meant for ${c.name}`);
+        if (a.aims === "enemy" && !standing(c)) throw new Error(`${c.name} is down already`);
         if (!reachable(a, c, budget))
           throw new Error(`${c.name} is out of reach for ${a.label} this turn`);
         return c.name;
@@ -331,13 +358,16 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
       throw new Error(`${a.label} takes at most ${a.maxTargets} target(s)`);
     // One attack chosen where the sheet gives several: it makes them all.
     if (timing === "action" && !within && npc.multi && roomFor(npc.multi, [], factsOf(a)) > 0) {
-      const attacks = fillAttacks([{ use, targets }], npc, budget);
+      const attacks = fillAttacks([{ use: a.key, targets }], npc, budget);
       if (attacks.length > 1) return { use: "multiattack", attacks };
     }
-    return { use, targets };
+    return { use: a.key, targets };
   };
 
-  const action = checkUse(raw?.action, "action");
+  let action = checkUse(raw?.action, "action");
+  // Nobody stands idle in a fight: with nothing better to do, one guards oneself.
+  if (action.use === "none" && npc.creatures.some((c) => c.side === "enemy" && standing(c)))
+    action = { use: "dodge" };
   const bonus = raw?.bonus ? checkUse(raw.bonus, "bonus") : null;
   const parts = (action.attacks ?? [action])
     .map((x) => byKey.get(x.use))
@@ -479,6 +509,10 @@ export function describeMenu(npc: NpcSnap): string {
     );
   }
   if (!npc.creatures.length) lines.push("- none");
+  if (npc.fighting)
+    lines.push(
+      `(No enemy in sight. The fighting is to the ${npc.fighting.direction}, about ${npc.fighting.feet} ft away: dash, with no move, runs towards it.)`,
+    );
   const beside = npc.creatures.filter(
     (c) => c.side === "enemy" && standing(c) && c.distanceFt <= 5,
   );
@@ -494,6 +528,7 @@ export function describeMenu(npc: NpcSnap): string {
         : "";
     const traits = [
       a.proficient === false ? "not proficient" : "",
+      a.only ? `works only on: ${a.only.join(", ")}` : "",
       a.imposes?.length ? `can leave them ${a.imposes.join(", ").toLowerCase()}` : "",
       a.slot ? "uses a spell slot" : "",
       a.concentration ? "concentration" : "",

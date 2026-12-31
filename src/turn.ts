@@ -209,7 +209,9 @@ async function standAside(combat: any, doc: any): Promise<void> {
 }
 
 /** The longest the model may take to choose, retry included; the rest of the turn is for acting. */
-const DECISION_MS = 12_000;
+const DECISION_MS = 20_000;
+/** The longest one answer may take, so that a reply that hangs still leaves time to ask again. */
+const ANSWER_MS = 12_000;
 /** A retry is only worth starting with at least this much of the decision budget left. */
 const RETRY_MIN_MS = 4_000;
 
@@ -239,22 +241,38 @@ async function decide(
         content: `That choice cannot be carried out (${problem}). Choose again, one JSON object.`,
       });
     }
-    const text: string = await api.llm.complete({
-      model: npcModel(),
-      messages,
-      // Reasoning counts against this on some providers: 500 cut 6 of 33 replies short once the
-      // prompt carried the tier, rules and foes.
-      maxTokens: 900,
-      temperature: 0.7,
-      // Low reasoning keeps a choice to a couple of seconds; the default can take most of a turn.
-      reasoning: { effort: "low" },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, until - Date.now()))]),
-    });
-    messages.push({ role: "assistant", content: text });
+    let text: string;
+    try {
+      text = await api.llm.complete({
+        model: npcModel(),
+        messages,
+        // Reasoning counts against this on some providers: 500 cut 6 of 33 replies short once the
+        // prompt carried the tier, rules and foes.
+        maxTokens: 900,
+        temperature: 0.7,
+        // Low reasoning keeps a choice to a couple of seconds; the default can take most of a turn.
+        reasoning: { effort: "low" },
+        signal: AbortSignal.any([
+          signal,
+          AbortSignal.timeout(Math.max(1, Math.min(ANSWER_MS, until - Date.now()))),
+        ]),
+      });
+    } catch (err) {
+      if (signal.aborted) throw err;
+      problem = `no answer: ${(err as Error).message}`;
+      log(`${snap.npc.name}: ${problem}`);
+      continue;
+    }
+    if (text.trim()) messages.push({ role: "assistant", content: text });
     try {
       return validateChoice(parseReply(text), snap.npc);
     } catch (err) {
       problem = (err as Error).message;
+      // What it said, when it was no answer at all: an empty or cut-off reply looks alike from outside.
+      const tail = /JSON/.test(problem)
+        ? ` (${text.length} characters, ends "${text.slice(-60).replace(/\s+/g, " ")}")`
+        : "";
+      log(`${snap.npc.name}: asked again: ${problem}${tail}`);
     }
   }
   throw new Error(problem);

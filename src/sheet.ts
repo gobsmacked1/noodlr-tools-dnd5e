@@ -256,6 +256,43 @@ const MARKS = /^(hunter['’]s mark|hex|vow of enmity|hexblade['’]s curse|slay
 const concentratesOn = (actor: any, item: any): boolean =>
   [...(actor?.concentration?.items ?? [])].some((i: any) => i === item || i?.name === item.name);
 
+const TYPES =
+  /\b(aberration|beast|celestial|construct|dragon|elemental|fey|fiend|giant|humanoid|monstrosity|ooze|plant|undead)s?\b/gi;
+
+/** Spells and features that say in their text alone which creatures they work on. */
+const ONLY_ON: [RegExp, string[]][] = [
+  [/^(hold|charm|dominate) person\b|^calm emotions\b/i, ["humanoid"]],
+  [/^(animal friendship|dominate beast)\b/i, ["beast"]],
+  [/\b(turn|sear|destroy) undead\b/i, ["undead"]],
+  [/\bturn the unholy\b/i, ["fiend", "undead"]],
+];
+
+/**
+ * The creature types an option works on, or null for any. A Cleric turned goblins as if they were undead
+ * and a Warlock held a Worg with Hold Person (2026-12-31): neither the system nor Midi QoL minds. Read from
+ * the activity's own target text, its name ("vs Fiends or Undead") or Midi's condition, else by name.
+ */
+export function onlyOn(item: any, a: any): string[] | null {
+  const typesIn = (s: unknown) => [
+    ...new Set([...String(s ?? "").matchAll(TYPES)].map((m) => m[1].toLowerCase())),
+  ];
+  const special = String(a?.target?.affects?.special ?? "");
+  if (!/\b(not|non|except|other than)\b/i.test(special)) {
+    const said = typesIn(special);
+    if (said.length) return said;
+  }
+  const versus = String(a?.name ?? "").match(/\bvs\.? (.*)$/i);
+  if (versus && typesIn(versus[1]).length) return typesIn(versus[1]);
+  const midi = String(a?.useCondition ?? "").match(/^\s*(\[[^\]]*\])\.includes\(raceOrType\)\s*$/);
+  if (midi && typesIn(midi[1]).length) return typesIn(midi[1]);
+  const full = `${item?.name ?? ""} ${a?.name ?? ""}`.trim();
+  return ONLY_ON.find(([re]) => re.test(full) || re.test(String(a?.name ?? "")))?.[1] ?? null;
+}
+
+/** A creature's type ("fey"); a character without one is humanoid. */
+export const typeOf = (actor: any): string =>
+  String(actor?.system?.details?.type?.value ?? "").toLowerCase() || "humanoid";
+
 /** Things with no place in a fight, whatever their activity says. */
 const IDLE =
   /^(light|dancing lights|message|mending|prestidigitation|druidcraft|thaumaturgy|elementalism|guidance|resistance|minor illusion|mage hand|friends|detect |identify|comprehend|tongues|disguise|alter self|enhance ability|speak with|locate|find |oil|stonecunning|tremorsense|arcane recovery|ritual|memorize|scholar|create or destroy|purify|gentle repose|divine order|tinderbox|torch|rope)/i;
@@ -474,6 +511,7 @@ export function readSheet(
         // What neither hurts nor calls for a save is a boon: not for foes (Invisibility was).
         aims: (forAllies || !harmful) && !mark ? "ally" : "enemy",
         mark: mark || undefined,
+        only: (harmful && onlyOn(item, a)) || undefined,
         note:
           harmful || a.type === "heal"
             ? effectNote(a, harm)

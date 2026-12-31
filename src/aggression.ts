@@ -28,9 +28,15 @@ export function watchAggression(): void {
   Hooks.on("deleteCombat", (c: any) => lastAttack.delete(c.id));
 }
 
-/** No player character has attacked for at least one full round of `combat`. */
+/**
+ * No player character has attacked for at least one full round. A party that has not attacked yet is still
+ * coming, not standing down: it gets the first two rounds (a Goblin Boss was offered mercy in round 2,
+ * before anyone had reached it, 2026-12-31).
+ */
+export function stoodDown(round: number, last: number | undefined): boolean {
+  return round - (last ?? 1) >= 2;
+}
+
 export function partyStoodDown(combat: any): boolean {
-  const round = Number(combat?.round) || 0;
-  const last = lastAttack.get(combat?.id) ?? 0;
-  return round - last >= 2;
+  return stoodDown(Number(combat?.round) || 0, lastAttack.get(combat?.id));
 }

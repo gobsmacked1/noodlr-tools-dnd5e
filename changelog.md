@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.14.2
+
+- **Spells that work on one kind of creature are used on that kind.** Hold Person is for humanoids and
+  Turn Undead for the undead: goblins and worgs are fey in the 2024 rules.
+- With no enemy in view, a fighter is told which way the fighting is, and a dash goes there.
+- Mercy is no longer offered in round 2 to a party that has not reached its foes yet.
+- An area spell cast at a foe right beside the caster leaves the caster out of it.
+- A foe standing slightly off its square can still be struck, and walks end on a square.
+- Nobody idles in a fight (they dodge), strikes at the fallen, or backs away from the cover they meant to
+  hide behind.
+- Fewer turns fall to the careful default: a slow answer is asked for again, and an attack chosen by name
+  is accepted.
+- A party exploring on its own no longer stops to greet a chest.
+
 ## 0.14.1
 
 - **No more lost turns.** When what a creature chose comes to nothing (an area that would catch nobody, a
