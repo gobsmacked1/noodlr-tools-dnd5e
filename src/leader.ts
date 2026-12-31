@@ -153,10 +153,28 @@ function membersFor(leader: any, snap: Snapshot, combat: any): Map<string, any> 
   return out;
 }
 
+/** What a creature can do now, by its sheet and Midi QoL's own rules on weapons. */
+function optionsOf(t: any) {
+  let midi: any = {};
+  try {
+    midi = game.settings.get("midi-qol", "ConfigSettings") ?? {};
+  } catch {
+    // Midi absent: creatures' turns never get this far without it.
+  }
+  return readSheet(t.actor, { midi }).options.map((x) => x.snap);
+}
+
+/** Whether it can shoot: a Captain told a Warrior to, whose bow is no use behind his shield (2026-12-31). */
+function armsOf(t: any): string {
+  const far = optionsOf(t)
+    .filter((a) => a.weapon && !a.melee && a.timing === "action")
+    .map((a) => a.rangeFt ?? 0);
+  return far.length ? `; shoots to ${Math.max(...far)} ft` : "; fights only up close, cannot shoot";
+}
+
 /** What one of its band can do besides plain blows, for whoever plans: "; can use Faerie Fire, Blindness". */
 function tricksOf(t: any): string {
-  const names = readSheet(t.actor)
-    .options.map((x) => x.snap)
+  const names = optionsOf(t)
     .filter((a) => !a.weapon && (a.imposes?.length || a.saveOnly || a.area || a.aims === "ally"))
     .map((a) => a.label.replace(/ \[[^\]]*\]$/, ""));
   const few = [...new Set(names)].slice(0, 5);
@@ -180,14 +198,14 @@ async function plot(combat: any, combatant: any): Promise<Plotted | null> {
   });
   const bandLines = [...band].map(([n, t]) => {
     const { role } = roleOf(t);
-    return `- ${n}: ${role} (${ROLE_SUMMARY[role]}), ${healthState(t.actor.system?.attributes?.hp)}, ${gapFt(leader, t)} ft from you${has(t, "hiding", "hidden") ? ", hidden" : ""}${tricksOf(t)}`;
+    return `- ${n}: ${role} (${ROLE_SUMMARY[role]}), ${healthState(t.actor.system?.attributes?.hp)}, ${gapFt(leader, t)} ft from you${has(t, "hiding", "hidden") ? ", hidden" : ""}${armsOf(t)}${tricksOf(t)}`;
   });
   const last = commands.get(combat.id)?.words;
   const messages: { role: "system" | "user" | "assistant"; content: string }[] = [
     { role: "system", content: LEADER_SYSTEM },
     {
       role: "user",
-      content: `You are ${snap.npc.name} (${roleOf(leader).role}), ${snap.npc.state}${tricksOf(leader) || "; you have weapons only: no spells, no healing"}.\nHow you think (${snap.tier.label} mind): ${snap.tier.mind}\n\nFoes you can see:\n${foeLines.join("\n")}\n\nYour band:\n${bandLines.join("\n")}${last ? `\n\nYour last orders were: ${last}. Did they work?` : ""}\n\nYour orders for this round?`,
+      content: `You are ${snap.npc.name} (${roleOf(leader).role}), ${snap.npc.state}${armsOf(leader)}${tricksOf(leader) || "; you have weapons only: no spells, no healing"}.\nHow you think (${snap.tier.label} mind): ${snap.tier.mind}\n\nFoes you can see:\n${foeLines.join("\n")}\n\nYour band:\n${bandLines.join("\n")}${last ? `\n\nYour last orders were: ${last}. Did they work?` : ""}\n\nYour orders for this round?`,
     },
   ];
   const until = Date.now() + PLAN_MS;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.3
+
+- A leader knows who in its band can shoot and how far, and no longer orders a shot from someone whose bow is no use behind a shield.
+
 ## 0.15.2
 
 - **A leader thinks with Polly's model**, for its orders and its own turns, for as long as it leads; the other creatures keep the model for NPC turns. If Polly's model is slow or its answer is no use, the other one is asked. The separate setting for a leader's model is gone.
