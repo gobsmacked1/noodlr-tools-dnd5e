@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.4
+
+- **Leaders choose their targets like a veteran.** First whoever does great harm and can take little, then whoever heals the others, then whoever hinders them, and those in heavy armour last. They stay on one until it is down, and go back to it if it is healed. They judge by armour, weapons in hand and what each character has been seen to do.
+- Leaders see how far each companion is from each foe, so fewer orders are out of reach.
+
 ## 0.15.3
 
 - A leader knows who in its band can shoot and how far, and no longer orders a shot from someone whose bow is no use behind a shield.
