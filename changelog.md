@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.14.0
+
+Creatures fight by the 2024 rules, and in a role you can see.
+
+**Roles**
+
+- Every creature's archetype is read afresh from its sheet: Artillery, Brute, Soldier, Skirmisher,
+  Lurker or Controller, and Leader on top of any of them. An Ogre is a Brute now, not a Skirmisher.
+- The role is turned into advice for the turn at hand, with names and distances.
+- As a fight starts, a whisper to the Gamemasters lists who will fight how (a setting, on by default).
+  Another setting, off by default, whispers what each creature does on its turn, and why.
+- Gamemasters can pick another role from the list on a creature's token HUD.
+
+**By the rules**
+
+- A creature makes all the attacks its Multiattack gives it, no more, and only with what it allows.
+- Spells cast through a stat block's Spellcasting feature are offered, and spend that feature's uses.
+- Areas (Fireball, breath weapons, cones and lines) are aimed where they catch the most foes and spare
+  allies, and resolved by Midi QoL without anyone placing a template.
+- Hiding takes somewhere out of every enemy's sight and a Stealth total of 15.
+- Disengage works against opportunity attacks. Prone creatures stand up first. Grappled or restrained
+  ones stay where they are. Only one spell a turn may use a spell slot.
+- Eldritch Blast and Scorching Ray make all their attacks; a smite follows only a hit; a boon such as
+  Rage comes before the blows it helps.
+- A walk around a corner no longer stops at the wall when it passes another fighter.
+
 ## 0.13.3
 
 - **No free spells for creatures.** Some spells are stored as a casting that spends the slot and a later

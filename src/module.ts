@@ -29,9 +29,12 @@ import {
 import { watchImpossibleMoves } from "./moves";
 import { watchRally } from "./rally";
 import { watchNpcReactions } from "./reactions";
+import { watchRoles } from "./rolecard";
+import { roleOf } from "./snapshot";
 import { registerSettings } from "./settings";
 import { registerSocial } from "./social";
-import { takeTurn } from "./turn";
+import { PC_SYSTEM } from "./prompt";
+import { playTurn, readTurn, takeTurn } from "./turn";
 
 const FIGHT_FLAGS = [
   "fleeing",
@@ -102,6 +105,7 @@ Hooks.once("ready", () => {
   watchDoorDcs();
   watchIdle();
   watchRally();
+  watchRoles();
   // The first canvasReady of a session fires before `ready`, and right after `ready` this client may
   // not yet count as the active GM: set the active scene's door DCs a few seconds in.
   setTimeout(() => {
@@ -132,5 +136,13 @@ Hooks.once("ready", () => {
         reset: resetParty,
         roles: (tokenIds: string[]) => partyRoles(memberFacts(tokenIds)),
       },
+      /**
+       * A character's turn by the same rules and the same menu as a creature's, on its owner's client:
+       * `read` gives what it can do, `play` carries out a reply in the menu's own form (null: the
+       * careful default). For the playtest's emulated players; people play their own.
+       */
+      turns: { read: readTurn, play: playTurn, rules: PC_SYSTEM },
+      /** A creature's archetype: `{role, leader, set}`. */
+      roleOf,
     };
 });

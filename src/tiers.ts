@@ -105,5 +105,7 @@ export const HELD = [
 /** How far a creature gets in a turn, in feet: on foot or flying, whichever is faster (a Flumph crawls 5). */
 export function speedOf(actor: any): number {
   const m = actor?.system?.attributes?.movement ?? {};
-  return Math.max(Number(m.walk) || 0, Number(m.fly) || 0) || 30;
+  // 0 is an answer: grappled or restrained, it goes nowhere (it used to get the default 30).
+  if (m.walk === undefined && m.fly === undefined) return 30;
+  return Math.max(Number(m.walk) || 0, Number(m.fly) || 0);
 }

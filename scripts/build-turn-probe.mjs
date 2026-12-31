@@ -1,0 +1,427 @@
+// Writes a playtest probe that tries the turn engine in Foundry without installing it:
+//   node scripts/build-turn-probe.mjs <out.js> areas|moves|menus [creature, creature…]
+//
+// On a scene of its own (user, 2026-12-23: test creatures had been placed beside the party), which is
+// never activated: only this client looks at it. Everyone on it is a throwaway copy out of the Monster
+// Manual or the system's heroes. The finally block deletes the scene, its actors, its combat and its
+// chat; a probe that was cut off is cleaned up by the next one, by name.
+//   areas — a Mage's Fireball and Arcane Bursts, a Young Red Dragon's breath: whom they hurt, what is spent
+//   moves — a goblin stands up, disengages, hides behind the wall; not in the open
+//   menus — what the level 5 heroes (or the creatures named) are offered
+
+import { build } from "esbuild";
+import { writeFileSync } from "node:fs";
+
+const [out, part = "menus", ...names] = process.argv.slice(2);
+const result = await build({
+  stdin: {
+    contents: `export { snapshot, roleOf } from "./src/snapshot";
+export { describeMenu, validateChoice, fallbackChoice } from "./src/menu";
+export { carryOut } from "./src/act";
+export { inWords } from "./src/turn";`,
+    resolveDir: process.cwd(),
+    loader: "ts",
+  },
+  bundle: true,
+  format: "iife",
+  globalName: "NoodlrTurn",
+  target: "es2022",
+  write: false,
+  logLevel: "error",
+});
+
+/* eslint-disable no-undef -- the function below runs in Foundry's page */
+/** Runs in the page. `NoodlrTurn`, PART and NAMES are in scope. */
+async function probe(NoodlrTurn, PART, NAMES) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const NAME = "Noodlr test range";
+  const g = 100;
+  const log = [];
+  const said = [];
+  const pressed = [];
+  const home = canvas.scene;
+  const until = Date.now() + 120_000;
+  const chat = new Set(game.messages.map((m) => m.id));
+  const mine = (n) => String(n).startsWith("Probe ");
+
+  const sweep = async () => {
+    for (const s of game.scenes.filter((x) => x.name === NAME)) {
+      for (const c of game.combats.filter((x) => x.scene?.id === s.id)) await c.delete();
+      await s.delete();
+    }
+    const ids = game.actors.filter((a) => mine(a.name)).map((a) => a.id);
+    if (ids.length) await Actor.implementation.deleteDocuments(ids);
+  };
+
+  for (const k of ["log", "warn"]) {
+    const orig = console[k];
+    console[k] = (...a) => {
+      if (String(a[0]).startsWith("Noodlr | tools")) said.push(a.slice(1).join(" ").slice(0, 260));
+      orig(...a);
+    };
+  }
+  // Nobody sits at this screen: roll dialogs get their default button, reactions are declined.
+  const clicker = setInterval(() => {
+    for (const a of foundry.applications.instances.values()) {
+      const n = a.constructor.name;
+      if (!a.rendered || a.probeDone) continue;
+      if (!/(RollConfiguration|RollChoice|Reaction|Automation|RollModify)Dialog/.test(n)) continue;
+      a.probeDone = true;
+      const b = [...(a.element?.querySelectorAll("button") ?? [])].filter(
+        (x) => !x.closest(".window-header"),
+      );
+      const text = (x) => x?.textContent.trim() ?? "";
+      const pick =
+        b.find((x) => x.autofocus || x.classList.contains("default")) ??
+        b.find((x) => /normal|^no$|cancel/i.test(text(x))) ??
+        b.at(-1);
+      pressed.push(`${n} "${a.title ?? ""}" -> ${/Reaction/.test(n) ? "declined" : text(pick)}`);
+      if (/Reaction/.test(n)) a.close();
+      else pick?.click();
+    }
+  }, 400);
+
+  let scene = null;
+  let combat = null;
+  try {
+    await sweep();
+    scene = await Scene.implementation.create({
+      name: NAME,
+      active: false,
+      navigation: false,
+      width: 40 * g,
+      height: 30 * g,
+      padding: 0,
+      grid: { type: 1, size: g, distance: 5, units: "ft" },
+      tokenVision: false,
+      environment: { globalLight: { enabled: true } },
+      // One wall to hide behind, east of the goblin's corner.
+      walls: [{ c: [30 * g, 2 * g, 30 * g, 9 * g] }],
+    });
+    await scene.view();
+    for (let i = 0; i < 40 && !(canvas.ready && canvas.scene?.id === scene.id); i++)
+      await sleep(250);
+    if (canvas.scene?.id !== scene.id) throw new Error("the test scene did not open");
+    await sleep(1000);
+
+    const packs = {
+      mm: game.packs.get("dnd-monster-manual.actors"),
+      heroes: game.packs.get("dnd5e.actors24"),
+    };
+    const bring = async (from, name, i, j, disposition, data = null) => {
+      let source = data;
+      if (!source) {
+        const e = packs[from].index.find((x) => x.name === name);
+        if (!e) throw new Error(`no ${name} in ${from}`);
+        source = (await packs[from].getDocument(e._id)).toObject();
+      }
+      delete source._id;
+      const [actor] = await Actor.implementation.createDocuments([
+        { ...source, name: `Probe ${source.name}` },
+      ]);
+      const token = await actor.getTokenDocument({
+        name: source.name,
+        x: i * g,
+        y: j * g,
+        disposition,
+        hidden: false,
+        actorLink: false,
+      });
+      const [t] = await scene.createEmbeddedDocuments("Token", [token.toObject()]);
+      await sleep(500);
+      return t;
+    };
+    const fight = async (tokens) => {
+      combat = await Combat.implementation.create({ scene: scene.id, active: true });
+      await TokenDocument.implementation.createCombatants(tokens, { combat });
+      await combat.updateEmbeddedDocuments(
+        "Combatant",
+        combat.combatants.map((c, k) => ({ _id: c.id, initiative: 20 - k })),
+      );
+      await combat.startCombat();
+      await sleep(1000);
+    };
+    const read = (t) =>
+      NoodlrTurn.snapshot(
+        combat.combatants.find((c) => c.tokenId === t.id),
+        () => true,
+        { yields: false },
+      );
+    const key = (s, re) => s.npc.activities.find((a) => re.test(a.label))?.key;
+    const hp = (list) =>
+      list.map((t) => `${t.name} ${t.actor.system.attributes.hp.value}`).join(", ");
+    const take = async (t) => {
+      const turn = combat.turns.findIndex((c) => c.tokenId === t.id);
+      await combat.update({ turn }, { turnEvents: false });
+      await sleep(300);
+    };
+    const play = async (t, raw, what, watch) => {
+      if (Date.now() > until) return void log.push(`${what}: skipped, out of time`);
+      await take(t);
+      const s = read(t);
+      const before = hp(watch);
+      const t0 = Date.now();
+      const slow = setTimeout(() => {
+        const open = [...foundry.applications.instances.values()]
+          .filter((a) => a.rendered && /Dialog|Placement/.test(a.constructor.name))
+          .map((a) => `${a.constructor.name} "${a.title}"`);
+        log.push(`   12 s into ${what}, open: ${open.join("; ") || "nothing"}`);
+      }, 12_000);
+      try {
+        const c = NoodlrTurn.validateChoice(typeof raw === "function" ? raw(s) : raw, s.npc);
+        await NoodlrTurn.carryOut(c, s, new AbortController().signal);
+        const ms = Date.now() - t0;
+        await sleep(1500);
+        log.push(
+          `${what}: ${NoodlrTurn.inWords(c, s)} (${ms} ms)\n   before ${before}\n   after  ${hp(watch)}`,
+        );
+      } catch (e) {
+        log.push(`${what}: REFUSED ${e.message}`);
+      } finally {
+        clearTimeout(slow);
+      }
+    };
+
+    if (PART === "areas") {
+      const mage = await bring("mm", "Mage", 5, 10, -1);
+      const dragon = await bring("mm", "Young Red Dragon", 4, 20, -1);
+      const near = [];
+      for (const [i, j] of [
+        [14, 9],
+        [14, 11],
+        [16, 10],
+      ])
+        near.push(await bring("mm", "Knight", i, j, 1));
+      const far = [];
+      for (const [i, j] of [
+        [9, 20],
+        [9, 22],
+      ])
+        far.push(await bring("mm", "Knight", i, j, 1));
+      const pal = await bring("mm", "Goblin Warrior", 24, 20, -1);
+      await fight([mage, dragon, ...near, ...far, pal]);
+      const everyone = [...near, ...far, pal, mage];
+      const uses = (re) => {
+        const f = mage.actor.items.find((i) => i.name === "Spellcasting");
+        const c = [...f.system.activities].find((a) =>
+          re.test(`${a.name} ${a.cachedSpell?.name ?? ""}`),
+        );
+        return c ? `${c.uses.value}/${c.uses.max}` : "?";
+      };
+      log.push(
+        `roles: Mage ${NoodlrTurn.roleOf(mage).role}, dragon ${NoodlrTurn.roleOf(dragon).role}`,
+      );
+      log.push(`Fireball uses ${uses(/fireball/i)}`);
+      await play(mage, (s) => ({ action: { use: key(s, /^Fireball/) } }), "Fireball", everyone);
+      log.push(`Fireball uses ${uses(/fireball/i)}`);
+      const breath = () => dragon.actor.items.find((i) => i.name === "Fire Breath").system.uses;
+      await play(
+        dragon,
+        (s) => ({ action: { use: key(s, /Fire Breath/) } }),
+        "Fire Breath",
+        everyone,
+      );
+      log.push(`Fire Breath uses ${breath().value}/${breath().max}`);
+      await play(
+        mage,
+        (s) => ({ action: { use: key(s, /Cone of Cold/) } }),
+        "Cone of Cold (60 ft)",
+        everyone,
+      );
+      await play(
+        mage,
+        (s) => ({
+          action: {
+            use: key(s, /Arcane Burst.*range/),
+            targets: [s.npc.creatures.find((c) => c.side === "enemy" && c.state !== "down").name],
+          },
+        }),
+        "Arcane Burst, one named",
+        everyone,
+      );
+      await sleep(6000);
+      const marks = scene.regions.map((r) => {
+        const flags = Object.entries(r.flags).map(
+          ([k, v]) => `${k}: ${Object.keys(v ?? {}).join("/")}`,
+        );
+        return `${r.name} {${flags.join("; ")}} activity ${r.flags?.dnd5e?.activity ?? "-"}`;
+      });
+      log.push(`areas left on the ground: ${marks.length}\n   ${marks.join("\n   ")}`);
+    }
+
+    if (PART === "moves") {
+      const goblin = await bring("mm", "Goblin Boss", 27, 5, -1);
+      const knight = await bring("mm", "Knight", 26, 5, 1);
+      await fight([goblin, knight]);
+      await goblin.actor.toggleStatusEffect("prone", { active: true });
+      await sleep(600);
+      const s = read(goblin).npc;
+      log.push(
+        `prone: speed ${s.speedFt}, stands ${s.stands}, bonus ${s.bonusMoves}, cover ${s.hideFt} ft, multi ${JSON.stringify(s.multi)}, unusable ${s.unusable}`,
+      );
+      const spots = (l) => (l ?? []).map((w) => `${w.x / g},${w.y / g}`).join(" > ");
+      const asked = goblin.move.bind(goblin);
+      goblin.move = (way, opts) => {
+        log.push(`   asked: ${spots(Array.isArray(way) ? way : [way])}`);
+        return asked(way, opts).then((r) => {
+          log.push(`   answered ${r}, now ${goblin._source.x / g},${goblin._source.y / g}`);
+          return r;
+        });
+      };
+      Hooks.on("preMoveToken", (d, m) => {
+        if (d.id === goblin.id)
+          log.push(
+            `   pre:   ${spots(m.passed?.waypoints)} | pending ${spots(m.pending?.waypoints)}`,
+          );
+      });
+      Hooks.on("moveToken", (d, m) => {
+        if (d.id === goblin.id)
+          log.push(`   moved: ${spots(m.passed?.waypoints)} | constrained ${m.constrained}`);
+      });
+      const at = () =>
+        `${goblin._source.x / g},${goblin._source.y / g} [${goblin.actor.effects.map((e) => e.name).join(", ")}]`;
+      await play(
+        goblin,
+        (x) => ({
+          action: { use: key(x, /Scimitar/), targets: ["Knight"] },
+          bonus: { use: "disengage" },
+          move: { away_from: "Knight", when: "after" },
+        }),
+        "strike, disengage, leave",
+        [knight, goblin],
+      );
+      log.push(`goblin at ${at()}`);
+      const way = [
+        [29, 5],
+        [29, 6],
+        [29, 7],
+        [29, 8],
+        [29, 9],
+        [30, 9],
+      ].map(([x, y]) => ({ x: x * g, y: y * g }));
+      const redrawn = (points) => spots(goblin.object.createTerrainMovementPath(points));
+      log.push(`   route redrawn for regions: ${redrawn(way)}`);
+      for (let k = 1; k < way.length; k++)
+        log.push(`   step ${k} redrawn: ${redrawn(way.slice(k - 1, k + 1))}`);
+      await play(goblin, { action: { use: "hide" } }, "hide", [goblin]);
+      log.push(`goblin at ${at()}, hiding ${goblin.actor.statuses.has("hiding")}`);
+    }
+
+    // Copies of the world's own characters, each playing a turn its class is known for.
+    if (PART === "heroes") {
+      const copy = (n, i, j) => bring("", n, i, j, 1, game.actors.getName(n).toObject());
+      const warlock = await copy("PT Warlock", 5, 5);
+      const paladin = await copy("PT Paladin", 12, 5);
+      const barbarian = await copy("PT Barbarian", 12, 9);
+      const monk = await copy("PT Monk", 12, 13);
+      const druid = await copy("PT Druid", 8, 17);
+      const foes = [];
+      for (const [i, j] of [
+        [13, 5],
+        [13, 9],
+        [13, 13],
+        [13, 17],
+      ])
+        foes.push(await bring("mm", "Ogre", i, j, -1));
+      await fight([warlock, paladin, barbarian, monk, druid, ...foes]);
+      const name = (s, t) => [...s.creatures].find(([, d]) => d.id === t.id)[0];
+      const slots = (t) =>
+        Object.entries(t.actor.system.spells)
+          .filter(([, v]) => v.max > 0)
+          .map(([k, v]) => `${k} ${v.value}/${v.max}`)
+          .join(", ");
+      const go = async (t, foe, what, act) => {
+        const chatBefore = game.messages.size;
+        const slotsBefore = slots(t);
+        await play(t, (s) => act(s, name(s, foe)), what, [foe, t]);
+        const cards = game.messages.contents
+          .slice(chatBefore)
+          .map((m) => m.getAssociatedItem?.()?.name ?? m.flavor ?? "")
+          .filter(Boolean);
+        log.push(`   slots ${slotsBefore} -> ${slots(t)}; cards: ${cards.join(", ")}`);
+      };
+      await go(warlock, foes[0], "Warlock", (s, foe) => ({
+        action: { use: key(s, /^Eldritch Blast/), targets: [foe] },
+      }));
+      await go(paladin, foes[0], "Paladin", (s, foe) => ({
+        action: { use: key(s, /^Longsword/), targets: [foe] },
+        bonus: { use: key(s, /^Divine Smite \[/) },
+      }));
+      await go(barbarian, foes[1], "Barbarian", (s, foe) => ({
+        action: { use: key(s, /^Greataxe/), targets: [foe] },
+        bonus: { use: key(s, /^Rage/) },
+      }));
+      log.push(`   barbarian: ${barbarian.actor.effects.map((e) => e.name).join(", ")}`);
+      await go(monk, foes[2], "Monk", (s, foe) => ({
+        action: { use: key(s, /^Quarterstaff/), targets: [foe] },
+        bonus: { use: key(s, /Flurry/), targets: [foe] },
+      }));
+      await go(druid, foes[3], "Druid", (s, foe) => ({
+        action: { use: key(s, /^Thorn Whip/), targets: [foe] },
+      }));
+    }
+
+    if (PART === "menus") {
+      const list = [];
+      if (NAMES.length)
+        // "PT Druid": a copy of the world's own character; anything else is out of the Monster Manual.
+        for (const [k, n] of NAMES.entries()) {
+          const own = game.actors.getName(n);
+          const spot = [3 + (k % 6) * 3, 6 + Math.floor(k / 6) * 3];
+          list.push(await bring("mm", n, ...spot, own ? 1 : -1, own?.toObject() ?? null));
+        }
+      else {
+        const all = (await packs.heroes.getDocuments()).filter((d) => d.type === "character");
+        const five = all.filter((d) =>
+          d.items.some((i) => i.type === "class" && i.system.levels === 5),
+        );
+        for (const [k, d] of five.entries())
+          list.push(
+            await bring(
+              "heroes",
+              d.name,
+              3 + (k % 6) * 3,
+              6 + Math.floor(k / 6) * 3,
+              1,
+              d.toObject(),
+            ),
+          );
+      }
+      const heroes = list.every((t) => t.disposition === 1);
+      const foe = await bring("mm", "Knight", 12, 13, heroes ? -1 : 1);
+      await fight([...list, foe]);
+      for (const t of list) {
+        const s = read(t);
+        const cls = t.actor.items.find((i) => i.type === "class");
+        log.push(
+          `=== ${t.name}${cls ? ` (${cls.name} ${cls.system.levels})` : ""}\n${NoodlrTurn.describeMenu(s.npc)}\nHOW: ${s.tactics}`,
+        );
+      }
+    }
+  } catch (e) {
+    log.push(`ERROR ${e.stack}`);
+  } finally {
+    clearInterval(clicker);
+    if (home) await home.view().catch(() => undefined);
+    await sleep(1500);
+    await sweep().catch((e) => log.push(`cleanup: ${e.message}`));
+    const added = game.messages.filter((m) => !chat.has(m.id)).map((m) => m.id);
+    if (added.length) await ChatMessage.implementation.deleteDocuments(added);
+  }
+  log.push(
+    `cleaned up: scenes ${game.scenes.filter((s) => s.name === NAME).length}, actors ${game.actors.filter((a) => mine(a.name)).length}, combats ${game.combats.size}`,
+  );
+  log.push(`dialogs: ${pressed.join("; ") || "none"}`);
+  log.push(`module said:\n  ${said.join("\n  ")}`);
+  return log.join("\n");
+}
+
+writeFileSync(
+  out,
+  `async () => {
+${result.outputFiles[0].text}
+return (${probe.toString()})(NoodlrTurn, ${JSON.stringify(part)}, ${JSON.stringify(names)});
+}
+`,
+);
+console.log(`wrote ${out} (${part})`);

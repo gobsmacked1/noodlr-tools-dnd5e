@@ -1,0 +1,280 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  describeMenu,
+  fallbackChoice,
+  validateChoice,
+  type ActivitySnap,
+  type NpcSnap,
+} from "../src/menu";
+import { sheetText } from "../src/prose";
+import { clash, commonActions, extraAttack, parseMultiattack } from "../src/rules";
+import { readSheet, volleysOf } from "../src/sheet";
+
+const hero = (level: number): any => ({
+  type: "character",
+  system: { details: { level } },
+  items: [],
+});
+
+test("a Multiattack is read from its text, mixes, swaps and extras included", () => {
+  const names = ["Scimitar", "Shortbow", "Rend", "Fire Breath", "Bite", "Claw", "Tail", "Slam"];
+  const read = (t: string) => parseMultiattack(t, names);
+  assert.deepEqual(
+    read("The goblin makes two attacks, using Scimitar or Shortbow in any combination."),
+    { max: 2, caps: { scimitar: 2, shortbow: 2 } },
+  );
+  assert.deepEqual(
+    read(
+      "The dragon makes three Rend attacks. It can replace one attack with a use of Fire Breath.",
+    ),
+    { max: 3, caps: { rend: 3, "fire breath": 1 } },
+  );
+  assert.deepEqual(read("It makes one Bite attack and two Claw attacks."), {
+    max: 3,
+    caps: { bite: 1, claw: 2 },
+  });
+  assert.deepEqual(read("It makes two Claw attacks and uses Bite."), {
+    max: 3,
+    caps: { claw: 2, bite: 1 },
+  });
+  assert.deepEqual(
+    read("It makes two attacks, using Slam or Claw in any combination. It also uses Tail."),
+    { max: 3, caps: { slam: 2, claw: 2, tail: 1 } },
+  );
+  assert.deepEqual(read("It makes three Slam attacks or two Tail attacks."), {
+    max: 3,
+    caps: { slam: 3, tail: 2 },
+  });
+  assert.equal(read("It does something odd."), null);
+});
+
+test("Extra Attack comes from a character's features", () => {
+  assert.deepEqual(extraAttack(["Second Wind", "Extra Attack"]), { max: 2, caps: null });
+  assert.equal(extraAttack(["Extra Attack", "Two Extra Attacks"])?.max, 3);
+  assert.equal(extraAttack(["Sneak Attack"]), null);
+});
+
+test("sheet prose names what its references point at", () => {
+  assert.equal(
+    sheetText("The [[lookup @name lowercase]] makes two [[/item .mmTail0000000000]]attacks.", 200, {
+      actor: "creature",
+      itemOf: (id) => (id === "mmTail0000000000" ? "Tail" : undefined),
+    }),
+    "The creature makes two Tail attacks.",
+  );
+  assert.equal(
+    sheetText("<p>takes the &amp;Reference[Disengage] or &amp;Reference[hide] action.</p>", 200),
+    "takes the Disengage or Hide action.",
+  );
+  assert.deepEqual(commonActions("takes the Disengage or Hide action."), ["disengage", "hide"]);
+  assert.deepEqual(commonActions("regains hit points"), []);
+});
+
+const act = (key: string, item: string, extra: Partial<ActivitySnap> = {}): ActivitySnap => ({
+  key,
+  uuid: key,
+  label: item,
+  item,
+  timing: "action",
+  rangeFt: 5,
+  melee: true,
+  targeted: true,
+  maxTargets: 1,
+  aims: "enemy",
+  note: "",
+  weapon: true,
+  harm: 5,
+  ...extra,
+});
+const foe = (name: string, distanceFt: number, extra = {}) => ({
+  name,
+  uuid: name,
+  side: "enemy" as const,
+  distanceFt,
+  state: "unhurt",
+  conditions: [],
+  ...extra,
+});
+const boss: NpcSnap = {
+  name: "Goblin Boss",
+  speedFt: 30,
+  role: "Lurker",
+  state: "unhurt",
+  conditions: [],
+  multiattack: null,
+  multi: { max: 2, caps: { scimitar: 2, "fire breath": 1 } },
+  bonusMoves: ["disengage", "hide"],
+  hideFt: 15,
+  activities: [act("a1", "Scimitar"), act("a2", "Club")],
+  creatures: [foe("PT Fighter", 5), foe("PT Wizard", 20)],
+};
+const strike = (use: string, ...targets: string[]) => ({ use, targets });
+
+test("nobody with two attacks makes one, and nobody makes more than the sheet gives", () => {
+  const one = validateChoice({ action: strike("a1", "PT Fighter") }, boss);
+  assert.deepEqual(one.action.attacks, [strike("a1", "PT Fighter"), strike("a1", "PT Fighter")]);
+  const split = validateChoice(
+    {
+      action: {
+        use: "multiattack",
+        attacks: [strike("a1", "PT Fighter"), strike("a1", "PT Wizard")],
+      },
+    },
+    boss,
+  );
+  assert.equal(split.action.attacks?.[1].targets?.[0], "PT Wizard");
+  const three = Array.from({ length: 3 }, () => strike("a1", "PT Fighter"));
+  assert.throws(
+    () => validateChoice({ action: { use: "multiattack", attacks: three } }, boss),
+    /at most 2/,
+  );
+  assert.throws(
+    () =>
+      validateChoice(
+        { action: { use: "multiattack", attacks: [strike("a2", "PT Fighter")] } },
+        boss,
+      ),
+    /no \(more\) room for Club/,
+  );
+  // An attack outside the Multiattack is made once.
+  assert.equal(validateChoice({ action: strike("a2", "PT Fighter") }, boss).action.use, "a2");
+  assert.throws(
+    () => validateChoice({ action: { use: "multiattack", attacks: [] } }, { ...boss, multi: null }),
+    /no Multiattack/,
+  );
+  assert.equal(fallbackChoice(boss).action.attacks?.length, 2, "the careful default too");
+});
+
+test("a character's Extra Attack is made with weapons, not spells", () => {
+  const pc: NpcSnap = {
+    ...boss,
+    multi: { max: 2, caps: null },
+    activities: [
+      act("a1", "Longsword"),
+      act("a2", "Fire Bolt", { weapon: undefined, rangeFt: 120, melee: false }),
+    ],
+  };
+  assert.equal(
+    validateChoice({ action: strike("a1", "PT Fighter") }, pc).action.attacks?.length,
+    2,
+  );
+  assert.equal(validateChoice({ action: strike("a2", "PT Fighter") }, pc).action.use, "a2");
+});
+
+test("hiding takes somewhere out of sight, within reach", () => {
+  const withBonus = (n: NpcSnap) =>
+    validateChoice({ action: strike("a1", "PT Fighter"), bonus: { use: "hide" } }, n);
+  assert.equal(withBonus(boss).bonus?.use, "hide");
+  assert.throws(() => withBonus({ ...boss, hideFt: null }), /nowhere to hide/);
+  assert.throws(() => withBonus({ ...boss, hideFt: 45 }), /too far away/);
+  assert.match(describeMenu(boss), /hide: .*behind cover 15 ft away/);
+  assert.doesNotMatch(describeMenu({ ...boss, hideFt: null }), /- hide:/);
+});
+
+test("a bonus Dash doubles the reach of a turn; without the feature it is no bonus action", () => {
+  const far: NpcSnap = { ...boss, creatures: [foe("PT Wizard", 55)] };
+  const turn = { action: strike("a1", "PT Wizard"), bonus: { use: "dash" } };
+  assert.throws(() => validateChoice(turn, far), /out of reach/);
+  const rogue: NpcSnap = { ...far, bonusMoves: ["dash", "disengage", "hide"] };
+  assert.equal(validateChoice(turn, rogue).bonus?.use, "dash");
+});
+
+test("one spell slot a turn; a second Light weapon only after a first", () => {
+  const fact = (key: string, extra = {}) => ({ key, item: key, ...extra });
+  assert.match(clash([fact("a1", { slot: true })], fact("a2", { slot: true })) ?? "", /only one/);
+  assert.equal(clash([fact("a1")], fact("a2", { slot: true })), null);
+  const second = fact("b1", { offhand: true, light: true, weapon: true });
+  assert.match(clash([fact("a1", { weapon: true })], second) ?? "", /Light weapon first/);
+  assert.equal(clash([fact("a1", { weapon: true, light: true })], second), null);
+});
+
+test("an area needs no target, says whom it would catch, and is kept when it would catch nobody", () => {
+  const breath = act("a3", "Fire Breath", {
+    weapon: undefined,
+    melee: false,
+    targeted: false,
+    rangeFt: null,
+    limited: true,
+    area: { shape: "cone", sizeFt: 30, reachFt: 30, hits: ["PT Fighter", "PT Wizard"], spills: [] },
+  });
+  const dragon: NpcSnap = { ...boss, activities: [...boss.activities, breath] };
+  assert.deepEqual(validateChoice({ action: { use: "a3" } }, dragon).action, { use: "a3" });
+  assert.match(
+    describeMenu(dragon),
+    /30-ft cone, aimed for you.*would catch PT Fighter, PT Wizard/,
+  );
+  assert.equal(fallbackChoice(dragon).action.use, "a3", "two at once: the default takes it");
+  const alone: NpcSnap = {
+    ...dragon,
+    activities: [{ ...breath, area: { ...breath.area!, hits: [] } }],
+    creatures: [foe("PT Wizard", 90)],
+  };
+  assert.throws(() => validateChoice({ action: { use: "a3" } }, alone), /catch nobody/);
+});
+
+test("a smite needs a melee blow to follow, and no target of its own", () => {
+  const smite = act("s1", "Divine Smite", {
+    timing: "bonus",
+    weapon: undefined,
+    rangeFt: null,
+    slot: true,
+    afterHit: true,
+  });
+  const bow = act("b1", "Longbow", { rangeFt: 150, melee: false });
+  const paladin: NpcSnap = { ...boss, activities: [act("a1", "Longsword"), bow, smite] };
+  const turn = validateChoice(
+    { action: strike("a1", "PT Fighter"), bonus: { use: "s1" } },
+    paladin,
+  );
+  assert.deepEqual(turn.bonus, { use: "s1" });
+  assert.throws(
+    () => validateChoice({ action: strike("b1", "PT Fighter"), bonus: { use: "s1" } }, paladin),
+    /needs a melee weapon attack first/,
+  );
+  assert.match(describeMenu(paladin), /s1: Divine Smite .*strikes whoever it hits/);
+});
+
+test("a casting makes all its beams; Produce Flame is hurled as an action; Thorn Whip reaches", () => {
+  assert.equal(volleysOf({ type: "spell", name: "Eldritch Blast [Agonizing]" }, hero(5)), 2);
+  assert.equal(volleysOf({ type: "spell", name: "Eldritch Blast" }, hero(4)), 1);
+  assert.equal(volleysOf({ type: "spell", name: "Scorching Ray" }, hero(5)), 3);
+  assert.equal(volleysOf({ type: "spell", name: "Fire Bolt" }, hero(5)), 1);
+  const spell = (name: string, melee: boolean, activation: string, feet: number) => ({
+    id: name,
+    name,
+    type: "spell",
+    system: {
+      level: 0,
+      method: "spell",
+      prepared: 1,
+      activities: [
+        {
+          type: "attack",
+          name: "Midi Attack",
+          activation: { type: activation },
+          attack: { type: { value: melee ? "melee" : "ranged" } },
+          range: { value: feet, units: "ft" },
+          target: { affects: { type: "creature" } },
+        },
+      ],
+    },
+  });
+  const druid = {
+    ...hero(5),
+    items: [spell("Thorn Whip", true, "action", 30), spell("Produce Flame", false, "bonus", 60)],
+  };
+  for (const i of druid.items) for (const a of i.system.activities as any[]) a.item = i;
+  const [whip, flame] = readSheet(druid).options.map((o) => o.snap);
+  assert.equal(whip.rangeFt, 30);
+  assert.equal(flame.timing, "action");
+});
+
+test("standing up, concentration and speed 0 are said", () => {
+  assert.match(
+    describeMenu({ ...boss, speedFt: 15, stands: true }),
+    /15 ft left after standing up/,
+  );
+  assert.match(describeMenu({ ...boss, speedFt: 0 }), /You cannot move/);
+  assert.match(describeMenu({ ...boss, concentrating: "Bless" }), /concentrating on Bless/);
+});

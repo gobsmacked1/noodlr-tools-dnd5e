@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { describeMenu, fallbackChoice, validateChoice, type NpcSnap } from "../src/menu";
-import { classify } from "../src/roles";
 
 const boss: NpcSnap = {
   name: "Goblin Boss",
@@ -169,35 +168,6 @@ test("dash doubles the reach of a move", () => {
   );
 });
 
-test("multiattack lists legal attacks, capped", () => {
-  const c = validateChoice(
-    {
-      action: {
-        use: "multiattack",
-        attacks: [
-          { use: "a1", targets: ["PT Fighter"] },
-          { use: "a1", targets: ["PT Fighter"] },
-        ],
-      },
-    },
-    boss,
-  );
-  assert.equal(c.action.attacks?.length, 2);
-  const five = Array.from({ length: 5 }, () => ({ use: "a1", targets: ["PT Fighter"] }));
-  assert.throws(
-    () => validateChoice({ action: { use: "multiattack", attacks: five } }, boss),
-    /at most/,
-  );
-  assert.throws(
-    () =>
-      validateChoice(
-        { action: { use: "multiattack", attacks: [] } },
-        { ...boss, multiattack: null },
-      ),
-    /no Multiattack/,
-  );
-});
-
 test("the fallback closes in and strikes the nearest enemy, or dodges with nobody in sight", () => {
   assert.deepEqual(fallbackChoice(boss).action, { use: "a1", targets: ["PT Fighter"] });
   assert.deepEqual(fallbackChoice(boss).move, { toward: "PT Fighter", when: "before" });
@@ -230,38 +200,5 @@ test("the menu text lists actions, bonus actions and standard actions", () => {
   const text = describeMenu(boss);
   assert.match(text, /a1: Scimitar, range 5 ft, targets 1 enemy/);
   assert.match(text, /Bonus actions[\s\S]*a3: Nimble Escape/);
-  assert.match(text, /multiattack: The goblin makes two attacks/);
   assert.match(text, /- dodge:/);
-});
-
-test("roles follow the sheet", () => {
-  const act = (
-    kind: string,
-    rangeFt: number | null,
-    aims: "enemy" | "ally" | "any" = "enemy",
-    imposes = false,
-  ) => ({ kind, rangeFt, aims, imposes });
-  const base = { hpMax: 20, ac: 13, speedFt: 30, stealthy: false, slippery: false };
-  assert.equal(classify({ ...base, activities: [act("attack", 150)] }).role, "Artillery");
-  assert.equal(classify({ ...base, hpMax: 80, activities: [act("attack", 5)] }).role, "Brute");
-  assert.equal(classify({ ...base, ac: 18, activities: [act("attack", 5)] }).role, "Soldier");
-  assert.equal(
-    classify({ ...base, slippery: true, activities: [act("attack", 5)] }).role,
-    "Skirmisher",
-  );
-  assert.equal(
-    classify({ ...base, stealthy: true, activities: [act("attack", 5)] }).role,
-    "Lurker",
-  );
-  assert.equal(
-    classify({
-      ...base,
-      activities: [act("save", 60, "enemy", true), act("save", 30, "enemy", true)],
-    }).role,
-    "Controller",
-  );
-  assert.equal(
-    classify({ ...base, activities: [act("attack", 5), act("heal", 30, "ally")] }).leader,
-    true,
-  );
 });

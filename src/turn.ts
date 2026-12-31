@@ -1,19 +1,21 @@
 // One NPC turn: observe (snapshot.ts), choose (a model call, validated; a careful fallback when it
-// cannot answer), act (movement through the token's own walk, actions through Midi QoL). Midi and
-// dnd5e roll and resolve everything; this module only picks what to try.
+// cannot answer), carry out (act.ts). Midi and dnd5e roll and resolve everything; this module only picks
+// what to try. The playtest's emulated characters take theirs the same way (readTurn, playTurn).
 
+import { carryOut, endOwnDodge, foesOf, takeDodge } from "./act";
 import { partyStoodDown } from "./aggression";
 import { maybeBanter } from "./banter";
-import { helpAgainst } from "./effects";
-import { gapFt } from "./help";
 import { MODULE_ID, log, warn } from "./constants";
+import { advise, inRole } from "./doctrine";
+import { gapFt } from "./help";
 import { knowledgeFor, knowledgeParagraph, knowledgeWithin } from "./knowledge";
 import { loreFor, loreParagraph, loreWithin } from "./lore";
 import { describeMenu, fallbackChoice, validateChoice, type Choice, type Use } from "./menu";
 import { runOutcome } from "./outcomes";
+import { canGetAway, canReachAny, runForEdge, walkAway } from "./party/battle";
 import { NPC_SYSTEM, npcTurnPrompt, parseReply } from "./prompt";
-import { canGetAway, canReachAny, runForEdge, walkAway, walkToStrike } from "./party/battle";
-import { nearestFree, stands, wallBetween } from "./reach";
+import { wallBetween } from "./reach";
+import { noteTurn } from "./rolecard";
 import { moraleOn, npcModel, npcTurnsOn } from "./settings";
 import { natureOf, snapshot, type Snapshot } from "./snapshot";
 import { HELD, speedOf, tierInfo } from "./tiers";
@@ -28,19 +30,8 @@ function sheetNames(actor: any): string[] {
     .map((i: any) => String(i.name));
 }
 
-/** Per-use Midi options so an NPC's attack runs to the end with nobody at the keyboard. */
-const HANDS_FREE = {
-  autoRollAttack: true,
-  autoFastAttack: true,
-  autoRollDamage: "onHit",
-  fastForwardDamage: true,
-  targetConfirmation: "none",
-};
-
 const midiReady = (): boolean =>
   Boolean(game.modules.get("midi-qol")?.active && (globalThis as any).MidiQOL?.completeActivityUse);
-
-const DODGE_FLAG = "dodgingSince";
 
 export async function takeTurn(
   combat: any,
@@ -166,10 +157,20 @@ export async function takeTurn(
     .filter(([, v]) => v)
     .map(([k]) => k)
     .concat(snap.npc.canHelp ? ["help"] : []);
+  const fits = inRole(snap.role, snap.npc, choice);
   log(
-    `${snap.npc.name} (${snap.npc.role}, tier ${snap.tier.tier}, ${source} in ${decided - started} ms${open.length ? `; open: ${open.join(", ")}` : ""}): ${summarize(choice)}${choice.reason ? ` — ${choice.reason}` : ""}`,
+    `${snap.npc.name} (${snap.npc.role}, tier ${snap.tier.tier}, ${source} in ${decided - started} ms${open.length ? `; open: ${open.join(", ")}` : ""}): ${summarize(choice)}${choice.reason ? ` — ${choice.reason}` : ""}${fits === null ? "" : fits ? " [in role]" : " [out of role]"}`,
   );
-  await carryOut(choice, snap, ctx.signal);
+  noteTurn(combatant.token, snap, choice, inWords(choice, snap));
+  // A way out of the fight replaces the whole turn: ledgered through noodlr, then (fleeing) a run.
+  const yieldTo = async (verb: "npc_surrender" | "npc_mercy") => {
+    await runOutcome(verb, snap.token).catch((err) => warn(`${snap.npc.name}: ${verb}:`, err));
+  };
+  if (choice.action.use === "flee") {
+    if (await runOutcome("npc_flee_start", snap.token)) await fleeTurn(snap.token, ctx.signal);
+  } else if (choice.action.use === "surrender") await yieldTo("npc_surrender");
+  else if (choice.action.use === "mercy") await yieldTo("npc_mercy");
+  else await carryOut(choice, snap, ctx.signal);
   log(
     `${snap.npc.name}: turn played in ${Date.now() - decided} ms${ctx.signal.aborted ? " (cut short)" : ""}`,
   );
@@ -185,24 +186,6 @@ function facesParty(combat: any, doc: any, perceives: (a: any, b: any) => boolea
     .filter((c: any) => c.actor?.hasPlayerOwner && c.token)
     .filter((c: any) => Number(c.actor.system?.attributes?.hp?.value) > 0)
     .every((c: any) => !wallBetween(doc, c.token) && perceives(doc, c.token));
-}
-
-/** The standing creatures of the other side in the fight, seen or not, nearest first. */
-function foesOf(doc: any): any[] {
-  const combat = game.combats?.find((c: any) =>
-    c.combatants.some((x: any) => x.tokenId === doc.id),
-  );
-  const standing = (t: any) => Number(t.actor.system?.attributes?.hp?.value) > 0;
-  return [...(combat?.combatants ?? [])]
-    .map((c: any) => c.token)
-    .filter((t: any) => t?.actor && Number(t.disposition) * Number(doc.disposition) < 0)
-    .filter(standing)
-    .sort((a: any, b: any) => gapFt(doc, a) - gapFt(doc, b));
-}
-
-async function takeDodge(actor: any): Promise<void> {
-  await actor.toggleStatusEffect("dodging", { active: true });
-  await actor.setFlag(MODULE_ID, DODGE_FLAG, true);
 }
 
 /** How close a neutral bystander lets the fighting come before it backs off. */
@@ -228,7 +211,7 @@ async function standAside(combat: any, doc: any): Promise<void> {
 /** The longest the model may take to choose, retry included; the rest of the turn is for acting. */
 const DECISION_MS = 12_000;
 /** A retry is only worth starting with at least this much of the decision budget left. */
-const RETRY_MIN_MS = 5_000;
+const RETRY_MIN_MS = 4_000;
 
 async function decide(
   snap: Snapshot,
@@ -277,6 +260,7 @@ async function decide(
   throw new Error(problem);
 }
 
+/** A choice by its option keys, for the log. */
 function summarize(c: Choice): string {
   const use = (u: Use) =>
     u.attacks
@@ -288,231 +272,32 @@ function summarize(c: Choice): string {
   return `${move}${use(c.action)}${c.bonus ? `; bonus ${use(c.bonus)}` : ""}`;
 }
 
-async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): Promise<void> {
-  const speed = snap.npc.speedFt * (c.action.use === "dash" ? 2 : 1);
-  const reachFor = (u: Use) =>
-    snap.npc.activities.find((a) => a.key === (u.attacks?.[0]?.use ?? u.use))?.rangeFt ?? 5;
-  const step = async (what: string, fn: () => Promise<unknown>) => {
-    if (signal.aborted) return;
-    try {
-      await fn();
-    } catch (err) {
-      warn(`${snap.npc.name}: ${what} failed:`, err);
+/** A choice in words a person reads: "Scimitar ×2 on PT Fighter; then hide". */
+export function inWords(c: Choice, snap: Snapshot): string {
+  const label = (key: string) =>
+    snap.npc.activities.find((a) => a.key === key)?.label.replace(/ \[[^\]]*\]$/, "") ?? key;
+  const use = (u: Use): string => {
+    const list = u.attacks ?? [u];
+    const groups = new Map<string, number>();
+    for (const x of list) {
+      const what = `${label(x.use)}${x.targets?.length ? ` on ${x.targets.join(", ")}` : ""}`;
+      groups.set(what, (groups.get(what) ?? 0) + 1);
     }
+    return [...groups].map(([w, n]) => (n > 1 ? w.replace(/( on |$)/, ` ×${n}$1`) : w)).join(", ");
   };
-  // A way out of the fight replaces the whole turn: ledgered through noodlr, then (fleeing) a run.
-  if (c.action.use === "flee") {
-    await step("fleeing", async () => {
-      if (await runOutcome("npc_flee_start", snap.token)) await fleeTurn(snap.token, signal);
-    });
-    return;
-  }
-  if (c.action.use === "surrender" || c.action.use === "mercy") {
-    await step(c.action.use, () =>
-      runOutcome(c.action.use === "surrender" ? "npc_surrender" : "npc_mercy", snap.token),
-    );
-    return;
-  }
-  const meleeFor = (u: Use) =>
-    snap.npc.activities.find((a) => a.key === (u.attacks?.[0]?.use ?? u.use))?.melee ?? true;
-  // One turn's movement, spent before and after the action.
-  let left = speed;
-  const go = async (m: NonNullable<Choice["move"]>) => {
-    // Backing off before an attack: not out of its own range (the Hexer did, and held its attack).
-    const target = m.awayFrom && m.when === "before" && mark ? snap.creatures.get(mark) : null;
-    const reach = { rangeFt: reachFor(c.action), melee: meleeFor(c.action) };
-    const keep = target ? { target, ...reach } : undefined;
-    left -= await move(snap, m, left, reach.rangeFt, reach.melee, keep);
-  };
-  // It chose a target it has to walk to: walk there first, whether or not it said so.
-  const mark = c.action.attacks?.[0]?.targets?.[0] ?? c.action.targets?.[0];
-  const key = c.action.attacks?.[0]?.use ?? c.action.use;
-  const toWalk = snap.npc.creatures.find((x) => x.name === mark)?.walkFt?.[key] ?? 0;
-  if (mark && toWalk > 0 && !(c.move?.when === "before" && c.move.toward === mark))
-    await step("closing in", () => go({ toward: mark, when: "before" }));
-  else if (c.move?.when === "before") await step("moving", () => go(c.move!));
-  // A dash with nobody in view had nowhere to go: it makes for the fighting it hears.
-  const foe =
-    c.action.use === "dash" && !c.move && !snap.npc.creatures.some((x) => x.side === "enemy")
-      ? (foesOf(snap.token)[0] ?? null)
-      : null;
-  if (foe)
-    await step("closing in", () =>
-      walkToStrike(snap.token, foe, { rangeFt: 5, melee: true, speedFt: speed }),
-    );
-  await step("its action", () => act(c.action, snap));
-  if (c.bonus) await step("its bonus action", () => act(c.bonus!, snap));
-  if (c.move?.when === "after") await step("moving", () => go(c.move!));
-}
-
-async function act(u: Use, snap: Snapshot): Promise<void> {
-  const actor = snap.token.actor;
-  if (u.use === "none" || u.use === "dash") return;
-  if (u.use === "dodge") {
-    await takeDodge(actor);
-    return;
-  }
-  if (u.use === "help") {
-    const enemy = snap.creatures.get(u.targets?.[0] ?? "");
-    if (enemy) await helpAgainst(snap.token, enemy);
-    return;
-  }
-  if (u.use === "hide") {
-    await actor.rollSkill({ skill: "ste" }, { configure: false });
-    return;
-  }
-  if (u.use === "multiattack") {
-    for (const a of u.attacks ?? []) await act(a, snap);
-    return;
-  }
-  const activity = snap.activities.get(u.use);
-  if (!activity) return;
-  const targetUuids = (u.targets ?? []).map((n) => snap.creatures.get(n)?.uuid).filter(Boolean);
-  // A walk can stop short (a wall, a creature in the way): do not swing at what is out of reach.
-  const option = snap.npc.activities.find((a) => a.key === u.use);
-  const rangeFt = option?.rangeFt;
-  const first = snap.creatures.get(u.targets?.[0] ?? "");
-  if (rangeFt && first && gapFt(snap.token, first) > rangeFt) {
-    log(
-      `${snap.npc.name}: ${u.targets?.[0]} is out of reach for ${activity.item?.name ?? u.use} after its move; holds the attack`,
-    );
-    return;
-  }
-  // Midi can refuse a use without ever finishing its workflow (a rule it enforces, a dialog
-  // nobody answers): never let one use hold the turn.
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), USE_LIMIT_MS)));
-  // Midi ends a use it will not allow (total cover, an unseen target, out of range) with no workflow
-  // and only a notification on the bot's screen: catch what it says, for the log.
-  const said = catchNotifications();
-  const done = await Promise.race([
-    (globalThis as any).MidiQOL.completeActivityUse(
-      activity,
-      {
-        midiOptions: {
-          targetUuids,
-          ignoreUserTargets: true,
-          workflowOptions: { ...HANDS_FREE, ...(option?.mode ? { attackMode: option.mode } : {}) },
-        },
-      },
-      { configure: false },
-      {},
-    ),
-    late,
-  ]).finally(() => {
-    clearTimeout(timer);
-    said.stop();
-  });
-  if (done && done !== "late" && activity.type === "attack") await endHiding(actor);
-  const why = said.messages.length ? `: ${said.messages.slice(0, 2).join(" | ")}` : "";
-  if (done === "late") {
-    warn(
-      `${snap.npc.name}: ${activity.item?.name ?? u.use} did not finish in ${USE_LIMIT_MS / 1000} s; moving on${why}`,
-    );
-  } else if (!done) {
-    warn(
-      `${snap.npc.name}: Midi QoL refused ${activity.item?.name ?? u.use} on ${(u.targets ?? []).join(", ") || "no target"} (no workflow started)${why}`,
-    );
-  }
-}
-
-/**
- * An attack roll gives a hidden creature away (2024 rules: Hide). Nothing on this table did that: a
- * Goblin Hexer shot the party for twelve rounds and nobody ever saw it (2026-12-23). A creature with
- * several Hiding effects loses them all.
- */
-async function endHiding(actor: any): Promise<void> {
-  const ids = [...(actor?.effects ?? [])]
-    .filter((e: any) => ["hiding", "hidden"].some((s) => e.statuses?.has?.(s)))
-    .map((e: any) => e.id);
-  for (const id of ids)
-    await actor.effects
-      .get(id)
-      ?.delete()
-      .catch(() => undefined);
-  if (ids.length) log(`${actor.name}: its attack gives it away; no longer hiding`);
-}
-
-/** Warnings and errors shown on this screen until `stop()`, as plain text. */
-function catchNotifications(): { messages: string[]; stop: () => void } {
-  const n = (globalThis as any).ui?.notifications;
-  const messages: string[] = [];
-  if (!n) return { messages, stop: () => undefined };
-  const orig = { warn: n.warn, error: n.error };
-  const wrap =
-    (f: (...a: unknown[]) => unknown) =>
-    (msg: unknown, ...rest: unknown[]) => {
-      messages.push(String((msg as any)?.message ?? msg).slice(0, 160));
-      return f.call(n, msg, ...rest);
-    };
-  n.warn = wrap(orig.warn);
-  n.error = wrap(orig.error);
-  return {
-    messages,
-    stop: () => {
-      n.warn = orig.warn;
-      n.error = orig.error;
-    },
-  };
-}
-
-/**
- * The longest one Midi use may take before the turn carries on without it: room for its reaction
- * prompts (6 s each on this world), within noodlr's 120 s turn.
- */
-const USE_LIMIT_MS = 40_000;
-
-/**
- * Walk toward a creature until it can be struck (or as far as speed allows), or away from it, around
- * walls, corners and enemies (party/battle.ts). Returns the feet walked.
- */
-async function move(
-  snap: Snapshot,
-  m: NonNullable<Choice["move"]>,
-  speedFt: number,
-  reachFt: number,
-  melee: boolean,
-  keep?: { target: any; rangeFt: number; melee: boolean },
-): Promise<number> {
-  const doc = snap.token;
-  const other = snap.creatures.get(m.toward ?? m.awayFrom ?? "");
-  if (!other?.object || !doc.object || speedFt <= 0) return 0;
-  const walked = m.toward
-    ? await walkToStrike(doc, other, { rangeFt: reachFt, melee, speedFt })
-    : await walkAway(doc, other, speedFt, keep);
-  if (walked) await settleOnGrid(doc);
-  return walked;
-}
-/**
- * A walk Foundry stopped at a wall can end between squares (measured: 12.37, 19.37); settle on the
- * nearest whole square on this side of the wall, as a creature on a grid would stand.
- */
-async function settleOnGrid(doc: any): Promise<void> {
-  const at = stands(doc);
-  const g = Number(doc.parent?.grid?.size) || 100;
-  if (at.x % g === 0 && at.y % g === 0) {
-    // Stopped on a whole square that someone else stands on: step to the nearest free one.
-    const free = nearestFree(doc, { x: at.x, y: at.y });
-    if (free && (free.x !== at.x || free.y !== at.y))
-      await doc.move({ x: free.x, y: free.y, action: "displace" }, { animate: false });
-    return;
-  }
-  const backend = (CONFIG as any).Canvas?.polygonBackends?.move;
-  const here = { x: at.x + (doc.width * g) / 2, y: at.y + (doc.height * g) / 2 };
-  const cells = [Math.floor, Math.ceil]
-    .flatMap((fx) =>
-      [Math.floor, Math.ceil].map((fy) => ({ x: fx(at.x / g) * g, y: fy(at.y / g) * g })),
-    )
-    .sort((a, b) => Math.hypot(a.x - at.x, a.y - at.y) - Math.hypot(b.x - at.x, b.y - at.y));
-  const spot = cells.find(
-    (c) =>
-      !backend?.testCollision?.(
-        here,
-        { x: c.x + (doc.width * g) / 2, y: c.y + (doc.height * g) / 2 },
-        { type: "move", mode: "any" },
-      ),
-  );
-  if (spot) await doc.move({ x: spot.x, y: spot.y, action: "displace" }, { animate: false });
+  const move = c.move
+    ? c.move.toward
+      ? `towards ${c.move.toward}`
+      : `away from ${c.move.awayFrom}`
+    : "";
+  return [
+    c.move?.when === "before" ? `moves ${move}` : "",
+    use(c.action),
+    c.bonus ? `then ${use(c.bonus)}` : "",
+    c.move?.when === "after" ? `then moves ${move}` : "",
+  ]
+    .filter(Boolean)
+    .join("; ");
 }
 
 /**
@@ -535,13 +320,74 @@ async function fleeTurn(doc: any, signal: AbortSignal): Promise<boolean> {
   return true;
 }
 
-/** Dodge lasts until the start of the creature's next turn: lift the one this module set. */
-async function endOwnDodge(actor: any): Promise<void> {
-  if (!actor?.getFlag(MODULE_ID, DODGE_FLAG)) return;
+// --- a character's turn, for the playtest's emulated players (on the owner's client) ---------------
+
+const reading = new Map<string, Snapshot>();
+
+export interface TurnView {
+  name: string;
+  role: string;
+  hp: string;
+  down: boolean;
+  menu: string;
+  advice: string[];
+  npc: Snapshot["npc"];
+}
+
+/** What a character can do now, in the words its player would know. Null: not its turn, or no token. */
+export async function readTurn(
+  tokenId: string,
+  nameOf?: (token: any) => string,
+): Promise<TurnView | null> {
+  const combat = game.combats?.find(
+    (c: any) => c.started && c.combatants.some((x: any) => x.tokenId === tokenId),
+  );
+  const combatant = combat?.combatant;
+  if (combatant?.tokenId !== tokenId || !combatant.isOwner || !midiReady()) return null;
+  await endOwnDodge(combatant.actor);
+  // A player sees what the canvas shows them, and knows where the rest of the party is.
+  const perceives = (_: any, t: any) =>
+    Boolean(t.object?.visible) ||
+    Boolean(t.actor?.hasPlayerOwner && combat.combatants.some((x: any) => x.tokenId === t.id));
+  const snap = snapshot(combatant, perceives, { yields: false, nameOf });
+  if (!snap) return null;
+  // Help is a player's own request to the game master (help.ts), not part of this menu.
+  snap.npc.canHelp = false;
+  reading.set(tokenId, snap);
+  const hp = combatant.actor.system?.attributes?.hp ?? {};
+  return {
+    name: combatant.token.name,
+    role: snap.npc.role,
+    hp: `${hp.value}/${hp.max}`,
+    down: Number(hp.value) <= 0,
+    menu: describeMenu(snap.npc),
+    advice: advise(snap.role, snap.leader, snap.npc),
+    npc: snap.npc,
+  };
+}
+
+/**
+ * Play what was chosen from the last `readTurn`: a model's reply in the menu's own form, or null for the
+ * careful default. An unusable reply is an `error` the model can be told; nothing has happened then.
+ */
+export async function playTurn(
+  tokenId: string,
+  reply: string | null,
+): Promise<{ error: string } | { did: string; keys: string; inRole: boolean | null }> {
+  const snap = reading.get(tokenId);
+  if (!snap) return { error: "read the turn first" };
+  let choice: Choice;
   try {
-    await actor.toggleStatusEffect("dodging", { active: false });
-    await actor.unsetFlag(MODULE_ID, DODGE_FLAG);
+    choice =
+      reply === null ? fallbackChoice(snap.npc) : validateChoice(parseReply(reply), snap.npc);
   } catch (err) {
-    warn("could not end the Dodge:", err);
+    return { error: (err as Error).message };
   }
+  reading.delete(tokenId);
+  await carryOut(choice, snap, AbortSignal.timeout(100_000));
+  return {
+    did: inWords(choice, snap),
+    keys: summarize(choice),
+    inRole: inRole(snap.role, snap.npc, choice),
+  };
 }

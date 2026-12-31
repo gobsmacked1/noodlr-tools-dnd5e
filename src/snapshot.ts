@@ -1,18 +1,36 @@
-// Reads an NPC's sheet and what it perceives into the menu's plain shapes (menu.ts). This is where
-// dnd5e's data paths live; everything is read, nothing is changed.
+// What a creature sees and can do on its turn, as the menu's plain shapes (menu.ts): its options from the
+// sheet (sheet.ts), whom it perceives and how far each is to walk, where it could hide, whom its areas
+// would catch. Everything is read, nothing is changed.
 
+import { bestAim, type Aim, type Area, type Point, type Target } from "./area";
 import { MODULE_ID } from "./constants";
-import type { ActivitySnap, CreatureSnap, NpcSnap, Timing } from "./menu";
+import { advise } from "./doctrine";
+import { SELF, type ActivitySnap, type CreatureSnap, type NpcSnap } from "./menu";
 import { moraleOptions, type Nature } from "./morale";
-import { feetToStrike, groundOf } from "./party/battle";
-import { LEADER_TACTICS, ROLE_TACTICS, classify, type RoleFacts } from "./roles";
+import { feetToCover, feetToStrike, groundOf } from "./party/battle";
+import { stands } from "./reach";
+import { classify, type Role } from "./roles";
+import { areaOf, readSheet, type MidiConfig, type SheetOption } from "./sheet";
 import { speedOf, tierFor, tierInfo, type Tier } from "./tiers";
+
+export {
+  blockedByShield,
+  canFireUnattended,
+  hasResources,
+  isFollowUpStep,
+  isHelperActivity,
+  rangedForm,
+} from "./sheet";
+export { sheetText as plain } from "./prose";
 
 export interface Snapshot {
   npc: NpcSnap;
   token: any;
-  activities: Map<string, any>;
+  /** Options by key: the activity, and the feature that casts and pays for a stat block's spell. */
+  options: Map<string, SheetOption>;
   creatures: Map<string, any>;
+  role: Role;
+  leader: boolean;
   tactics: string;
   tier: Tier;
   nature: Nature;
@@ -29,6 +47,16 @@ export function natureOf(actor: any): Nature {
   };
 }
 
+/** Its role in a fight, read from its sheet, or as the Gamemaster set it on the token or actor. */
+export function roleOf(token: any): { role: Role; leader: boolean; set: boolean } {
+  const actor = token?.actor;
+  const set = token?.flags?.[MODULE_ID]?.role ?? actor?.flags?.[MODULE_ID]?.role;
+  const read = classify(readSheet(actor).facts);
+  return set?.role
+    ? { role: set.role, leader: Boolean(set.leader ?? read.leader), set: true }
+    : { ...read, set: false };
+}
+
 /** It casts spells: spell items, or a spell slot with charges left. */
 export function castsSpells(actor: any): boolean {
   if (
@@ -43,38 +71,6 @@ export function castsSpells(actor: any): boolean {
 function sizeLabel(actor: any): string {
   const key = actor?.system?.traits?.size;
   return key ? String(CONFIG.DND5E?.actorSizes?.[key]?.label ?? key) : "";
-}
-
-/** Sheet prose as plain text, with dnd5e's inline references rendered as their words. */
-export function plain(
-  html: unknown,
-  cap: number,
-  names: { actor?: string; item?: string } = {},
-): string {
-  const s = String(html ?? "")
-    .replace(/\[\[lookup @name\]\]/gi, names.actor ?? "it")
-    .replace(/\[\[lookup @item\.name\]\]/gi, names.item ?? "it")
-    .replace(/\[\[\/item ([^\]]+)\]\]/gi, "$1")
-    .replace(/@\w+\[[^\]]*\]\{([^}]*)\}/g, "$1")
-    .replace(/\[\[[^\]]*\]\]/g, "")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .replace(/\s+([.,;:])/g, "$1")
-    .trim();
-  return s.length > cap ? `${s.slice(0, cap - 1)}…` : s;
-}
-
-/**
- * Activities an automation module added for its own use, or that grant (dis)advantage: whether a
- * creature has advantage is the system's and the automation modules' ruling, never a choice.
- */
-export function isHelperActivity(a: {
-  name?: string;
-  midiProperties?: { automationOnly?: boolean };
-}): boolean {
-  return (
-    Boolean(a.midiProperties?.automationOnly) || /\b(dis)?advantage\b/i.test(String(a.name ?? ""))
-  );
 }
 
 /** What anyone can tell by looking at a creature. */
@@ -97,101 +93,6 @@ function statusNames(actor: any): string[] {
       const s = effects.find((e) => e.id === id);
       return s ? game.i18n.localize(s.name) : id;
     });
-}
-
-/**
- * Whether an ammunition weapon can be fired with nobody at the keyboard: it needs ammunition to
- * load (dnd5e's own `ammunitionOptions`), and Midi must not be set to ask the GM to confirm it.
- */
-export function canFireUnattended(
-  item: any,
-  midiConfig: { gmConfirmAmmunition?: boolean } = {},
-): boolean {
-  const props = item?.system?.properties;
-  const usesAmmo =
-    props instanceof Set ? props.has("amm") : Array.isArray(props) && props.includes("amm");
-  if (!usesAmmo) return true;
-  const loadable = (item.system.ammunitionOptions ?? []).filter((o: any) => !o.disabled);
-  return loadable.length > 0 && !midiConfig.gmConfirmAmmunition;
-}
-
-/**
- * Midi refuses a two-handed attack while a shield is equipped (its "check two-handed" setting): a
- * weapon whose default attack mode is two-handed is not an option then.
- */
-export function blockedByShield(
-  item: any,
-  actor: any,
-  midiConfig: { checkTwoHanded?: boolean } = {},
-): boolean {
-  if (!midiConfig.checkTwoHanded) return false;
-  const mode = item?.system?.attackModes?.[0]?.value;
-  return (
-    ["twoHanded", "offhand"].includes(mode) && Number(actor?.system?.attributes?.ac?.shield) > 0
-  );
-}
-
-/** Whether the sheet still has what this activity spends: uses, item uses, a spell slot. */
-export function hasResources(activity: any): boolean {
-  const item = activity.item;
-  if (activity.uses?.max && !(activity.uses.value > 0)) return false;
-  if (item?.system?.uses?.max && !(item.system.uses.value > 0)) return false;
-  if (item?.type !== "spell") return true;
-  const level = Number(item.system.level) || 0;
-  const method = String(item.system.method ?? "spell");
-  if (level === 0 || method === "atwill" || method === "innate") return true;
-  if (method === "ritual") return false;
-  const spells = activity.actor?.system?.spells ?? {};
-  if (method === "pact") return (spells.pact?.value ?? 0) > 0 && (spells.pact?.level ?? 0) >= level;
-  for (let n = level; n <= 9; n++) if ((spells[`spell${n}`]?.value ?? 0) > 0) return true;
-  return false;
-}
-
-/**
- * A later step of a spell, not a casting of its own: Aid is a "cast" that spends the slot and a "heal"
- * that spends nothing. Used on its own it is a free spell (an emulated Cleric healed the party thirteen
- * times with it, 2026-12-23).
- */
-export function isFollowUpStep(activity: any): boolean {
-  const item = activity?.item;
-  if (item?.type !== "spell" || !(Number(item.system?.level) > 0)) return false;
-  if (activity.consumption?.spellSlot !== false) return false;
-  const all = item.system.activities?.contents ?? [...(item.system.activities ?? [])];
-  return all.some((a: any) => a !== activity && a.consumption?.spellSlot === true);
-}
-
-function rangeFt(activity: any): number | null {
-  const item = activity.item;
-  if (activity.type === "attack") {
-    const melee = activity.attack?.type?.value === "melee";
-    if (melee) return Number(item?.system?.range?.reach) || 5;
-    // An attack activity's prepared range is the weapon's long range; offer its normal range.
-    if (!activity.range?.override && Number(item?.system?.range?.value))
-      return Number(item.system.range.value);
-    return Number(activity.range?.value) || null;
-  }
-  const units = activity.range?.units;
-  if (units === "touch") return 5;
-  if (units === "self" || !units) return null;
-  return Number(activity.range?.value) || null;
-}
-
-/**
- * The ranged form of a stat block's "Melee or Ranged Attack" (dnd5e: a natural weapon with a thrown
- * mode), or null. The Goblin Hexer ran into reach turn after turn with a Hex Stick that strikes at
- * 60 ft. Real thrown weapons are left out: one thrown is gone from the hand, which nothing tracks.
- */
-export function rangedForm(item: any, activity: any): { rangeFt: number; mode: string } | null {
-  if (activity?.attack?.type?.value !== "melee" || item?.system?.type?.value !== "natural")
-    return null;
-  const mode = (item.system.attackModes ?? []).find((m: any) => m?.value === "thrown")?.value;
-  const rangeFt = Number(item.system.range?.value) || 0;
-  return mode && rangeFt > 5 ? { rangeFt, mode } : null;
-}
-
-function timingOf(activity: any): Timing {
-  const t = activity.activation?.type;
-  return t === "action" ? "action" : t === "bonus" ? "bonus" : "other";
 }
 
 /**
@@ -222,6 +123,75 @@ export function totalCover(attacker: any, target: any, activity?: any): boolean 
   }
 }
 
+/** The middle of a token in feet, from where it stands. */
+function feetPoint(doc: any): Point {
+  const g = Number(doc.parent?.grid?.size) || 100;
+  const ft = Number(doc.parent?.grid?.distance) || 5;
+  const s = stands(doc);
+  return { x: ((s.x + (s.width * g) / 2) / g) * ft, y: ((s.y + (s.height * g) / 2) / g) * ft };
+}
+
+export interface Aimed {
+  aim: Aim;
+  area: Area;
+  hits: any[];
+}
+
+/**
+ * Where to put an area so that it catches the most foes and the fewest friends, from where the creature
+ * stands now, among the tokens it perceives. Null when it would catch no foe.
+ */
+export function aimArea(token: any, activity: any, others: any[]): Aimed | null {
+  const read = areaOf(activity);
+  if (!read) return null;
+  const mine = Number(token.disposition);
+  const targets: Target[] = [];
+  const byId = new Map<string, any>();
+  for (const t of others) {
+    if (Number(t.actor?.system?.attributes?.hp?.value) <= 0) continue;
+    const d = Number(t.disposition);
+    byId.set(t.id, t);
+    // A friend caught counts double against it; a bystander is worth sparing too.
+    targets.push({ id: t.id, at: feetPoint(t), worth: d * mine < 0 ? 1 : d === mine ? -2 : -1 });
+  }
+  const self = feetPoint(token);
+  // It is in its own blast unless the area starts from it.
+  if (read.range > 0) targets.push({ id: token.id, at: self, worth: -2 });
+  const g = Number(token.parent?.grid?.size) || 100;
+  const ft = Number(token.parent?.grid?.distance) || 5;
+  const px = (p: Point) => ({ x: (p.x / ft) * g, y: (p.y / ft) * g });
+  const move = (CONFIG as any).Canvas?.polygonBackends?.move;
+  const clear = (a: Point, b: Point) =>
+    !move?.testCollision?.(px(a), px(b), { type: "move", mode: "any" });
+  const best = bestAim(read, self, targets, clear, ((Number(token.width) || 1) * ft) / 2);
+  if (!best) return null;
+  return {
+    aim: best.aim,
+    area: read,
+    hits: best.hits.map((id) => byId.get(id) ?? token).filter(Boolean),
+  };
+}
+
+/** The Foundry token of the creature an effect comes from ("frightened of", "charmed by"). */
+function sourceOf(actor: any, status: string, tokens: any[]): Set<string> {
+  const out = new Set<string>();
+  for (const e of actor?.effects ?? []) {
+    if (!e.active || !e.statuses?.has?.(status) || !e.origin) continue;
+    const origin = String(e.origin);
+    for (const t of tokens)
+      if (origin.startsWith(t.uuid) || (t.actor?.uuid && origin.startsWith(t.actor.uuid)))
+        out.add(t.id);
+  }
+  return out;
+}
+
+export interface SnapshotOptions {
+  partyStoodDown?: boolean;
+  yields?: boolean;
+  /** What the one who chooses calls a creature (a player does not know every name). */
+  nameOf?: (token: any) => string;
+}
+
 /**
  * The menu for `combatant`'s turn, or null when there is nothing to offer (no token or actor on
  * the canvas). `perceives` is noodlr's detection test.
@@ -229,7 +199,7 @@ export function totalCover(attacker: any, target: any, activity?: any): boolean 
 export function snapshot(
   combatant: any,
   perceives: (a: any, b: any) => boolean,
-  opts: { partyStoodDown?: boolean; yields?: boolean } = {},
+  opts: SnapshotOptions = {},
 ): Snapshot | null {
   const token = combatant?.token;
   const actor = combatant?.actor;
@@ -238,112 +208,24 @@ export function snapshot(
   const sys = actor.system ?? {};
   const nature = natureOf(actor);
   const tier = tierInfo(nature.tier);
+  const isCharacter = actor.type === "character";
   const g = Number(scene.grid?.size) || 100;
   const gridFt = Number(scene.grid?.distance) || 5;
 
-  // Activities: usable now, on the action or bonus action, with the resources they spend.
-  let midiConfig: { gmConfirmAmmunition?: boolean; checkTwoHanded?: boolean } = {};
+  let midi: MidiConfig = {};
   try {
-    midiConfig = game.settings.get("midi-qol", "ConfigSettings") ?? {};
+    midi = game.settings.get("midi-qol", "ConfigSettings") ?? {};
   } catch {
     // Midi absent: NPC turns never get this far without it.
   }
-  const activities = new Map<string, any>();
-  const snaps: ActivitySnap[] = [];
-  const unusable = new Set<string>();
-  const facts: RoleFacts["activities"] = [];
-  let multiattack: string | null = null;
-  let slippery = false;
-  for (const item of actor.items ?? []) {
-    const names = { actor: token.name, item: item.name };
-    if (/multiattack/i.test(item.name)) {
-      multiattack = plain(item.system?.description?.value, 300, names) || item.name;
-      continue;
-    }
-    // Ammunition is what a weapon fires, never an action of its own (the Goblin Boss "used" its
-    // Arrows item, a Midi utility, when Midi would not let it fire its two-handed Shortbow).
-    if (item.type === "consumable" && item.system?.type?.value === "ammo") continue;
-    // A mind below tier 3 does not think to use what it carries.
-    if (item.type === "consumable" && !tier.items) continue;
-    const list = item.system?.activities?.contents ?? [...(item.system?.activities ?? [])];
-    for (const a of list) {
-      const timing = timingOf(a);
-      if (timing === "other" || a.canUse === false || isHelperActivity(a) || !hasResources(a))
-        continue;
-      if (isFollowUpStep(a)) continue;
-      if (
-        a.type === "attack" &&
-        (!canFireUnattended(item, midiConfig) || blockedByShield(item, actor, midiConfig))
-      ) {
-        unusable.add(item.name);
-        continue;
-      }
-      // Area effects need a template placed on the map; not offered yet.
-      if (a.target?.template?.type) continue;
-      // Nor what has to be summoned: it waits for someone to place it (Minor Illusion, 40 s).
-      if (a.type === "summon") continue;
-      const affects = String(a.target?.affects?.type ?? "");
-      const targeted =
-        a.type === "attack" || ["creature", "enemy", "ally", "any"].includes(affects);
-      const aims =
-        a.type === "heal" || affects === "ally"
-          ? "ally"
-          : ["attack", "damage", "save"].includes(a.type) || affects === "enemy"
-            ? "enemy"
-            : "any";
-      const range = rangeFt(a);
-      const key = `a${snaps.length + 1}`;
-      const label =
-        a.name &&
-        a.name !== item.name &&
-        !/^(midi )?(attack|cast|use|save|damage|heal|utility|check)$/i.test(a.name)
-          ? `${item.name} (${a.name})`
-          : item.name;
-      const level = item.type === "spell" ? Number(item.system.level) || 0 : null;
-      snaps.push({
-        key,
-        uuid: a.uuid,
-        label: level === null ? label : `${label} [${level ? `level ${level} spell` : "cantrip"}]`,
-        timing,
-        rangeFt: range,
-        melee:
-          (a.type === "attack" && a.attack?.type?.value === "melee") || a.range?.units === "touch",
-        targeted,
-        maxTargets: targeted ? Number(a.target?.affects?.count) || 1 : 0,
-        aims,
-        note: a.type === "attack" ? "" : plain(item.system?.description?.value, 140, names),
-        proficient: item.type === "weapon" ? item.system?.proficiencyMultiplier !== 0 : undefined,
-        consumable: item.type === "consumable" || undefined,
-      });
-      activities.set(key, a);
-      facts.push({
-        kind: a.type,
-        rangeFt: range,
-        aims,
-        imposes: a.type === "save",
-      });
-      // "Melee or Ranged Attack": the same attack from a distance is a choice of its own.
-      const far = a.type === "attack" ? rangedForm(item, a) : null;
-      if (far) {
-        const farKey = `a${snaps.length + 1}`;
-        snaps.push({
-          ...snaps[snaps.length - 1],
-          key: farKey,
-          label: `${label} (at range)`,
-          rangeFt: far.rangeFt,
-          melee: false,
-          mode: far.mode,
-        });
-        activities.set(farKey, a);
-        facts.push({ kind: a.type, rangeFt: far.rangeFt, aims, imposes: false });
-      }
-      if (
-        timing === "bonus" &&
-        /disengage|dash/i.test(`${a.name} ${plain(item.system?.description?.value, 400)}`)
-      )
-        slippery = true;
-    }
-  }
+  const sheet = readSheet(actor, { midi, items: isCharacter || tier.items });
+  const options = new Map(sheet.options.map((x) => [x.snap.key, x]));
+  const snaps: ActivitySnap[] = sheet.options.map((x) => x.snap);
+
+  // Prone, it stands up first: half its speed (2024). It used to fight lying down, or walk that way.
+  const full = speedOf(actor);
+  const prone = Boolean(actor.statuses?.has?.("prone")) && full > 0;
+  const speedFt = prone ? Math.floor(full / 2 / gridFt) * gridFt : full;
 
   // Creatures it perceives: allies share its disposition, enemies are on the other side.
   // Cover depends on the weapon or spell (Midi QoL with Simple Cover 5e rated a longbow shot as
@@ -360,7 +242,11 @@ export function snapshot(
   const rows = seen
     .map((t: any) => {
       const d = t.document.disposition;
+      // Not a side: neutral or secret creatures, and what is no creature (a chest has no hit points).
+      if (d === (CONST.TOKEN_DISPOSITIONS?.SECRET ?? -2)) return null;
+      if (!(Number(t.actor.system?.attributes?.hp?.max) > 0)) return null;
       const side = d === mine ? "ally" : d * mine < 0 ? "enemy" : null;
+      if (!side) return null;
       // Centre to centre by the scene's own diagonal rule, less the creatures' extra size.
       const measured = canvas.grid?.measurePath?.([center, t.center])?.distance;
       const centreFt = Number.isFinite(measured)
@@ -383,14 +269,16 @@ export function snapshot(
             type: "move",
             mode: "any",
           });
-      const blocked = targetedKeys.filter((k) => totalCover(token.object, t, activities.get(k)));
+      const blocked = targetedKeys.filter((k) =>
+        totalCover(token.object, t, options.get(k)?.activity),
+      );
       const all = targetedKeys.length > 0 && blocked.length === targetedKeys.length;
       return { t, side, ft, walkable, walkFt, totalCover: all, blocked };
     })
-    .filter((r: any) => r.side)
+    .filter(Boolean)
     .sort((a: any, b: any) => a.ft - b.ft);
   // Limits set by the party's skill actions (effects.ts): whom it may not target this turn, whom it
-  // insists on, whom it fears.
+  // insists on, whom it fears; and by the rules: no attack on who charmed it, no step towards its fear.
   const tf = token.flags?.[MODULE_ID] ?? {};
   const noTarget = (tf.noTarget ?? {}) as Record<string, unknown>;
   const insist = tf.insistOn?.pc as string | undefined;
@@ -398,20 +286,27 @@ export function snapshot(
     insist &&
     rows.some((r: any) => r.t.document.id === insist && r.side === "enemy" && !r.totalCover),
   );
-  const creatures = new Map<string, any>();
+  const docs = rows.map((r: any) => r.t.document);
+  const charmers = sourceOf(actor, "charmed", docs);
+  const terrors = sourceOf(actor, "frightened", docs);
+  const callIt = (t: any): string => opts.nameOf?.(t.document) ?? t.name;
+  const creatures = new Map<string, any>([[SELF, token]]);
   const count = new Map<string, number>();
   const creatureSnaps: CreatureSnap[] = rows.map((r: any) => {
     const id = r.t.document.id;
+    const called = callIt(r.t);
     const untargetable =
       id in noTarget
         ? "you have been talked out of it, distracted or charmed"
-        : insistHere && r.side === "enemy" && id !== insist
-          ? "you are set on someone else"
-          : undefined;
-    const n = (count.get(r.t.name) ?? 0) + 1;
-    count.set(r.t.name, n);
+        : charmers.has(id)
+          ? "you are charmed by them"
+          : insistHere && r.side === "enemy" && id !== insist
+            ? "you are set on someone else"
+            : undefined;
+    const n = (count.get(called) ?? 0) + 1;
+    count.set(called, n);
     const name =
-      rows.filter((x: any) => x.t.name === r.t.name).length > 1 ? `${r.t.name} ${n}` : r.t.name;
+      rows.filter((x: any) => callIt(x.t) === called).length > 1 ? `${called} ${n}` : called;
     creatures.set(name, r.t.document);
     return {
       name,
@@ -426,32 +321,64 @@ export function snapshot(
       conditions: statusNames(r.t.actor),
       untargetable,
       insisted: insistHere && id === insist ? true : undefined,
-      feared: tf.afraidOf === id && actor.statuses?.has?.("frightened") ? true : undefined,
-      size: tier.sizes ? sizeLabel(r.t.actor) || undefined : undefined,
-      caster: tier.casters && r.side === "enemy" ? castsSpells(r.t.actor) || undefined : undefined,
+      feared:
+        (tf.afraidOf === id && actor.statuses?.has?.("frightened")) || terrors.has(id)
+          ? true
+          : undefined,
+      size: tier.sizes || isCharacter ? sizeLabel(r.t.actor) || undefined : undefined,
+      caster:
+        (tier.casters || isCharacter) && r.side === "enemy"
+          ? castsSpells(r.t.actor) || undefined
+          : r.side === "ally"
+            ? castsSpells(r.t.actor) || undefined
+            : undefined,
     };
   });
 
-  const { role, leader } = classify({
-    hpMax: Number(sys.attributes?.hp?.max) || 0,
-    ac: Number(sys.attributes?.ac?.value) || 10,
-    speedFt: speedOf(actor),
-    stealthy: Number(sys.skills?.ste?.proficient ?? 0) > 0,
-    slippery,
-    activities: facts,
-  });
+  // Whom each area would catch from here, by the names in the menu.
+  const nameById = new Map([...creatures].map(([n, t]) => [t.id, n]));
+  for (const { snap, activity } of sheet.options) {
+    if (!snap.area) continue;
+    const aimed = aimArea(token, activity, docs);
+    if (!aimed) continue;
+    const named = (enemy: boolean) =>
+      aimed.hits
+        .filter((t) => Number(t.disposition) * Number(mine) < 0 === enemy)
+        .map((t) => nameById.get(t.id) ?? t.name);
+    snap.area.hits = named(true);
+    snap.area.spills = named(false);
+  }
+
+  // Hiding takes a place out of every standing enemy's sight, whether it sees them or not.
+  const combat = combatant.parent ?? combatant.combat;
+  const watchers = [...(combat?.combatants ?? [])]
+    .map((c: any) => c.token)
+    .filter((t: any) => t?.actor && Number(t.disposition) * Number(mine) < 0)
+    .filter((t: any) => Number(t.actor.system?.attributes?.hp?.value) > 0);
+  const dashes = sheet.bonusMoves.includes("dash") ? 2 : 1;
+  const hideFt =
+    ground && watchers.length ? feetToCover(ground, watchers, speedFt * dashes) : undefined;
+
+  const set = roleOf(token);
+  const { role, leader } = set;
+  const spell = [...(actor.concentration?.items ?? [])][0]?.name;
   const npc: NpcSnap = {
     name: token.name,
-    speedFt: speedOf(actor),
+    speedFt,
     role: leader ? `${role}, leader` : role,
     state: healthState(sys.attributes?.hp),
     conditions: statusNames(actor),
     activities: snaps,
-    multiattack,
-    unusable: [...unusable],
+    multiattack: sheet.multiText,
+    multi: sheet.multi,
+    bonusMoves: sheet.bonusMoves,
+    hideFt: hideFt === null ? null : hideFt,
+    concentrating: spell || undefined,
+    stands: prone || undefined,
+    unusable: sheet.unusable,
     creatures: creatureSnaps,
     canHelp:
-      tier.items &&
+      (isCharacter || tier.items) &&
       creatureSnaps.some((c) => c.side === "ally") &&
       creatureSnaps.some((c) => c.side === "enemy" && c.distanceFt <= 5 && !c.untargetable),
     morale:
@@ -462,9 +389,11 @@ export function snapshot(
   return {
     npc,
     token,
-    activities,
+    options,
     creatures,
-    tactics: `${ROLE_TACTICS[role]}${leader ? ` ${LEADER_TACTICS}` : ""}`,
+    role,
+    leader,
+    tactics: advise(role, leader, npc).join(" "),
     tier,
     nature,
   };

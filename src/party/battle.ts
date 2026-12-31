@@ -163,13 +163,39 @@ async function walk(gr: Ground, path: Cell[]): Promise<number> {
   const { doc, g } = gr;
   const points = path.slice(1).map((c) => ({ x: c.i * g, y: c.j * g }));
   // The way was planned around everyone who bars it; dnd5e's own test would also stop at the fallen.
-  await Promise.race([
-    doc.move(points, { constrainOptions: { ignoreTokens: true } }),
-    new Promise((r) => setTimeout(r, 12_000)),
-  ]);
+  const go = (to: { x: number; y: number }[], extra: object = {}) =>
+    Promise.race([
+      doc.move(to, { constrainOptions: { ignoreTokens: true }, ...extra }),
+      new Promise((r) => setTimeout(r, 12_000)),
+    ]);
+  const here = () => {
+    const c = { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
+    return path.findIndex((p) => key(p) === key(c));
+  };
+  const onSquare = () => doc._source.x % g === 0 && doc._source.y % g === 0;
+  await go(points);
+  // Foundry redraws a way that crosses map regions before it checks it against walls (every fighter has
+  // one here: Gambit's opportunity attacks), and can bend it into a corner the plan went round: a goblin
+  // on its way behind a wall stopped in front of it (2026-12-30). Then on, square by square. A walk
+  // stopped for any other reason (a trap, a creature that holds it) stays stopped.
+  const cut = here();
+  if (doc.movement?.constrained && cut >= 0 && cut < path.length - 1) {
+    const spot = (k: number) => [{ x: path[k].i * g, y: path[k].j * g }];
+    if (!onSquare()) await go(spot(cut), { constrainOptions: { ignoreWalls: true } });
+    for (let k = cut + 1; k < path.length && onSquare() && here() === k - 1; k++) await go(spot(k));
+  }
+  const at = here();
   const end = { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
-  const at = path.findIndex((c) => key(c) === key(end));
   return (at >= 0 ? at : (gr.field.steps.get(key(end)) ?? path.length - 1)) * gr.ft;
+}
+
+/** Whether nobody in `watchers` has a line of sight to it where it stands now. */
+export function isUnseen(doc: any, watchers: any[]): boolean {
+  const gr = groundOf(doc);
+  if (!gr) return false;
+  const g = gr.g;
+  const at = { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
+  return unseenAt(gr, at, watchers);
 }
 
 /**
@@ -208,6 +234,49 @@ export async function walkAway(
     gr.stand(c) && (!keep || strikes(gr, c, keep.target, keep.rangeFt, keep.melee));
   const target = bestWithin(gr.field, budget, fits, (c) => -feet(gr, c, other));
   return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand));
+}
+
+/** Whether nobody in `watchers` has a line of sight to a creature of this size standing on `c`. */
+function unseenAt(gr: Ground, c: Cell, watchers: any[]): boolean {
+  const sight = (CONFIG as any).Canvas?.polygonBackends?.sight;
+  if (!sight?.testCollision) return false;
+  const here = gr.centre(c);
+  return watchers.every((t) => {
+    const s = stands(t);
+    const eye = { x: s.x + (s.width * gr.g) / 2, y: s.y + (s.height * gr.g) / 2 };
+    return sight.testCollision(eye, here, { type: "sight", mode: "any" });
+  });
+}
+
+/**
+ * Feet to the nearest square where none of `watchers` can see it, 0 when it stands on one, null when
+ * there is none within `limitFt`. 2024 rules: one hides out of every enemy's line of sight, not in
+ * front of them (goblins used to vanish in the open, 2026-12-23).
+ */
+export function feetToCover(gr: Ground, watchers: any[], limitFt: number): number | null {
+  const at = nearestGood(
+    gr.field,
+    gr.stand,
+    (c) => (gr.field.steps.get(key(c)) ?? Infinity) * gr.ft <= limitFt && unseenAt(gr, c, watchers),
+  );
+  return at ? at.steps * gr.ft : null;
+}
+
+/** Walk out of the sight of `watchers`; returns the feet walked, or null with no such place in reach. */
+export async function walkToCover(
+  doc: any,
+  watchers: any[],
+  speedFt: number,
+): Promise<number | null> {
+  const gr = groundOf(doc);
+  if (!gr) return null;
+  const at = nearestGood(
+    gr.field,
+    gr.stand,
+    (c) => (gr.field.steps.get(key(c)) ?? Infinity) * gr.ft <= speedFt && unseenAt(gr, c, watchers),
+  );
+  if (!at) return null;
+  return at.steps ? walk(gr, wayTo(gr.field, at.cell)) : 0;
 }
 
 /** Whether a creature of `w` by `h` squares standing on `c` touches the edge of the map. */

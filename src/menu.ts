@@ -1,9 +1,13 @@
-// An NPC's options on its turn, as plain data, and the check of a model's choice against them.
-// Nothing here touches Foundry: snapshot.ts reads the sheet and the scene into these shapes.
+// A creature's options on its turn, as plain data, and the check of a model's choice against them.
+// Nothing here touches Foundry: snapshot.ts reads the sheet and the scene into these shapes. The same
+// menu serves NPCs and the playtest's emulated characters, so both play by the same rules.
 //
 // The menu says what the creature *can* do — activities with uses left, targets it could reach
-// this turn. Whether an attack hits, what a save does, what a condition means: Midi QoL and dnd5e
-// decide, never this module.
+// this turn, as many attacks as its sheet gives it (rules.ts). Whether an attack hits, what a save does,
+// what a condition means: Midi QoL and dnd5e decide, never this module.
+
+import type { Shape } from "./area";
+import { clash, roomFor, type Multi, type OptionFacts } from "./rules";
 
 export type Timing = "action" | "bonus" | "other";
 
@@ -15,9 +19,9 @@ export interface ActivitySnap {
   timing: Timing;
   /** Feet; null when the activity has no reach to speak of (self, touch-less utilities). */
   rangeFt: number | null;
-  /** A melee attack or touch: it needs a clear walk up to the target. */
-  /** dnd5e attack mode to use, when not the weapon's own default ("thrown"). */
+  /** dnd5e attack mode to use, when not the weapon's own default ("thrown", "offhand"). */
   mode?: string;
+  /** A melee attack or touch: it needs a clear walk up to the target. */
   melee?: boolean;
   /** Needs a creature to target (attacks, single-target spells and heals). */
   targeted: boolean;
@@ -31,6 +35,28 @@ export interface ActivitySnap {
   proficient?: boolean;
   /** Used up when used (a potion, a scroll). */
   consumable?: boolean;
+  /** The item it comes from ("Scimitar"), and the feature that casts it ("Spellcasting"). */
+  item?: string;
+  via?: string;
+  /** A weapon attack; a Light weapon; the extra attack made with a second one. */
+  weapon?: boolean;
+  light?: boolean;
+  offhand?: boolean;
+  /** Spends a spell slot; needs concentration; has few uses (a breath that must recharge). */
+  slot?: boolean;
+  concentration?: boolean;
+  limited?: boolean;
+  /** Conditions it can impose; it calls for a save and does no damage. */
+  imposes?: string[];
+  saveOnly?: boolean;
+  /** Average damage of one use, for the careful default. */
+  harm?: number;
+  /** One use makes this many attacks (Eldritch Blast's beams). */
+  volleys?: number;
+  /** A smite: only right after a hit with a melee weapon or fist, on whoever was hit. */
+  afterHit?: boolean;
+  /** An area: whom it would catch from here, best aimed (names), friends included. */
+  area?: { shape: Shape; sizeFt: number; reachFt: number; hits?: string[]; spills?: string[] };
 }
 
 export interface CreatureSnap {
@@ -64,8 +90,11 @@ export interface CreatureSnap {
   feared?: boolean;
 }
 
+export type CommonAction = "dash" | "disengage" | "hide";
+
 export interface NpcSnap {
   name: string;
+  /** Feet it can move this turn (what standing up costs already taken off). */
   speedFt: number;
   role: string;
   state: string;
@@ -73,6 +102,16 @@ export interface NpcSnap {
   activities: ActivitySnap[];
   /** Multiattack text when the sheet has one: lets one action make several attacks. */
   multiattack: string | null;
+  /** How many attacks its action makes, and with what (a Multiattack, or a character's Extra Attack). */
+  multi?: Multi | null;
+  /** Common actions it may take as a bonus action (Nimble Escape, Cunning Action). */
+  bonusMoves?: CommonAction[];
+  /** Feet to the nearest square no enemy can see, or null: nowhere to hide. */
+  hideFt?: number | null;
+  /** The spell it is concentrating on. */
+  concentrating?: string;
+  /** It starts its turn prone and stands up first. */
+  stands?: boolean;
   /** Weapons on the sheet it cannot use now (a bow behind a shield, no arrows): said, or it tries. */
   unusable?: string[];
   creatures: CreatureSnap[];
@@ -82,8 +121,11 @@ export interface NpcSnap {
   canHelp?: boolean;
 }
 
+/** The one whose turn it is, as a target of its own heals and boons. */
+export const SELF = "yourself";
+
 /** Standard actions every creature has, carried out without an activity on the sheet. */
-export const STANDARD = ["dash", "dodge", "hide"] as const;
+export const STANDARD = ["dash", "disengage", "dodge", "hide"] as const;
 export type Standard = (typeof STANDARD)[number];
 
 /** Ways out of the fight, offered only when morale.ts allows them. */
@@ -95,7 +137,7 @@ export interface Use {
   use: string;
   targets?: string[];
   /** Multiattack only: the attacks it makes, in order. */
-  attacks?: { use: string; targets: string[] }[];
+  attacks?: { use: string; targets?: string[] }[];
 }
 
 export interface Choice {
@@ -105,9 +147,6 @@ export interface Choice {
   say: string;
   reason: string;
 }
-
-/** The most attacks a Multiattack choice may list; the model reads the count from the sheet text. */
-export const MAX_MULTIATTACK = 4;
 
 /** Within reach this turn: already in range, or in range after a move of up to `speedFt`. */
 export function reachable(a: ActivitySnap, c: CreatureSnap, speedFt: number): boolean {
@@ -125,6 +164,65 @@ function fits(a: ActivitySnap, c: CreatureSnap): boolean {
   return a.aims === "any" || a.aims === c.side;
 }
 
+const factsOf = (a: ActivitySnap): OptionFacts => ({
+  key: a.key,
+  item: a.item ?? a.label,
+  via: a.via,
+  weapon: a.weapon,
+  slot: a.slot,
+  light: a.light,
+  offhand: a.offhand,
+});
+
+const standing = (c: CreatureSnap) => c.state !== "down";
+
+/** Whether an area can catch a foe this turn: from here, or after closing in. */
+function areaOpen(a: ActivitySnap, npc: NpcSnap, budget: number): boolean {
+  if (a.area?.hits?.length) return true;
+  return npc.creatures.some(
+    (c) => c.side === "enemy" && standing(c) && c.distanceFt <= a.area!.reachFt + budget,
+  );
+}
+
+/**
+ * Fill an action up to the attacks its sheet gives it: nobody with two attacks makes one. The rest go
+ * with the same option on the same target while the sheet allows it, then with its next best.
+ */
+function fillAttacks(
+  attacks: { use: string; targets?: string[] }[],
+  npc: NpcSnap,
+  budget: number,
+): { use: string; targets?: string[] }[] {
+  const multi = npc.multi;
+  if (!multi) return attacks;
+  const byKey = new Map(npc.activities.map((a) => [a.key, a]));
+  const out = [...attacks];
+  const facts = () => out.map((x) => factsOf(byKey.get(x.use)!));
+  const others = npc.activities
+    .filter(
+      (a) => a.timing === "action" && a.targeted && a.aims !== "ally" && !a.limited && !a.slot,
+    )
+    .filter((a) => a.proficient !== false)
+    .sort((a, b) => (b.harm ?? 0) - (a.harm ?? 0));
+  while (out.length < multi.max) {
+    const last = out[out.length - 1];
+    const mark = last?.targets?.[0];
+    const same = last ? byKey.get(last.use) : undefined;
+    const target = npc.creatures.find((c) => c.name === mark);
+    const next = [same, ...others].find(
+      (a) =>
+        a &&
+        a.targeted &&
+        !a.limited &&
+        roomFor(multi, facts(), factsOf(a)) > 0 &&
+        (target ? reachable(a, target, budget) : false),
+    );
+    if (!next || !mark) break;
+    out.push({ use: next.key, targets: [mark] });
+  }
+  return out;
+}
+
 /** Validate a parsed model reply against the menu. Throws an Error the model can be told. */
 export function validateChoice(raw: any, npc: NpcSnap): Choice {
   const str = (v: unknown, cap: number) =>
@@ -138,44 +236,72 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
     return c;
   };
   const byKey = new Map(npc.activities.map((a) => [a.key, a]));
-  const budget = npc.speedFt * (String(raw?.action?.use ?? "").toLowerCase() === "dash" ? 2 : 1);
+  const said = (u: any) => str(u?.use, 40).toLowerCase();
+  const dashes =
+    Number(said(raw?.action) === "dash") +
+    Number(said(raw?.bonus) === "dash" && Boolean(npc.bonusMoves?.includes("dash")));
+  const budget = npc.speedFt * (1 + dashes);
 
-  const checkUse = (u: any, timing: Timing): Use => {
-    const use = str(u?.use, 40).toLowerCase();
+  const checkHide = () => {
+    if (npc.hideFt === undefined) return;
+    if (npc.hideFt === null)
+      throw new Error("there is nowhere to hide: every square in reach is in plain sight");
+    if (npc.hideFt > budget) throw new Error("the nearest cover is too far away to hide this turn");
+  };
+
+  const checkUse = (u: any, timing: Timing, within = false): Use => {
+    const use = said(u);
     if (!use || use === "none") return { use: "none" };
-    if (timing === "action" && (STANDARD as readonly string[]).includes(use)) return { use };
-    if (timing === "action" && use === "help") {
+    if (timing === "action" && !within && (STANDARD as readonly string[]).includes(use)) {
+      if (use === "hide") checkHide();
+      return { use };
+    }
+    if (timing === "bonus" && npc.bonusMoves?.includes(use as CommonAction)) {
+      if (use === "hide") checkHide();
+      return { use };
+    }
+    if (timing === "action" && !within && use === "help") {
       if (!npc.canHelp) throw new Error("you cannot help anyone now");
       const t = named((Array.isArray(u.targets) ? u.targets : [u.targets])[0]);
       if (t.side !== "enemy" || t.distanceFt > 5 || t.untargetable)
         throw new Error("help needs an enemy within 5 feet");
       return { use, targets: [t.name] };
     }
-    if (timing === "action" && (YIELDS as readonly string[]).includes(use)) {
+    if (timing === "action" && !within && (YIELDS as readonly string[]).includes(use)) {
       if (!npc.morale?.[use as Yield]) throw new Error(`"${use}" is not open to you now`);
       return { use };
     }
-    if (timing === "action" && use === "multiattack") {
-      if (!npc.multiattack) throw new Error("you have no Multiattack");
+    if (timing === "action" && !within && use === "multiattack") {
+      if (!npc.multi) throw new Error("you have no Multiattack");
       const list = Array.isArray(u.attacks) ? u.attacks : [];
       if (!list.length) throw new Error("multiattack needs its attacks listed");
-      if (list.length > MAX_MULTIATTACK) throw new Error(`at most ${MAX_MULTIATTACK} attacks`);
-      return {
-        use,
-        attacks: list.map((x: any) => checkUse(x, "action")) as {
-          use: string;
-          targets: string[];
-        }[],
-      };
+      if (list.length > npc.multi.max) throw new Error(`at most ${npc.multi.max} attacks`);
+      const done: OptionFacts[] = [];
+      const attacks = list.map((x: any) => {
+        const one = checkUse(x, "action", true);
+        const a = byKey.get(one.use);
+        if (!a) throw new Error("multiattack is made of the attacks listed for it");
+        if (roomFor(npc.multi!, done, factsOf(a)) <= 0)
+          throw new Error(`your Multiattack has no (more) room for ${a.label}`);
+        done.push(factsOf(a));
+        return { use: one.use, ...(one.targets ? { targets: one.targets } : {}) };
+      });
+      return { use, attacks: fillAttacks(attacks, npc, budget) };
     }
     const a = byKey.get(use);
     if (!a) throw new Error(`"${u?.use}" is not one of your options`);
     if (a.timing !== timing)
       throw new Error(`${a.label} is not a${timing === "bonus" ? " bonus" : "n"} action`);
-    if (!a.targeted) return { use };
+    if (a.area) {
+      if (!areaOpen(a, npc, budget)) throw new Error(`${a.label} would catch nobody`);
+      return { use };
+    }
+    if (!a.targeted || a.afterHit) return { use };
     const targets: string[] = (Array.isArray(u.targets) ? u.targets : [u.targets])
       .filter(Boolean)
       .map((t: unknown) => {
+        const own = [SELF, "self", "me", npc.name.toLowerCase()];
+        if (a.aims !== "enemy" && own.includes(str(t, 80).toLowerCase())) return SELF;
         const c = named(t);
         if (!fits(a, c)) throw new Error(`${a.label} is not meant for ${c.name}`);
         if (!reachable(a, c, budget))
@@ -185,11 +311,30 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
     if (!targets.length) throw new Error(`${a.label} needs a target`);
     if (a.maxTargets > 0 && targets.length > a.maxTargets)
       throw new Error(`${a.label} takes at most ${a.maxTargets} target(s)`);
+    // One attack chosen where the sheet gives several: it makes them all.
+    if (timing === "action" && !within && npc.multi && roomFor(npc.multi, [], factsOf(a)) > 0) {
+      const attacks = fillAttacks([{ use, targets }], npc, budget);
+      if (attacks.length > 1) return { use: "multiattack", attacks };
+    }
     return { use, targets };
   };
 
   const action = checkUse(raw?.action, "action");
   const bonus = raw?.bonus ? checkUse(raw.bonus, "bonus") : null;
+  const parts = (action.attacks ?? [action])
+    .map((x) => byKey.get(x.use))
+    .filter((a): a is ActivitySnap => Boolean(a))
+    .map(factsOf);
+  const second = bonus ? byKey.get(bonus.use) : undefined;
+  const wrong = clash(parts, second ? factsOf(second) : null);
+  if (wrong) throw new Error(wrong);
+  if (second?.afterHit) {
+    const blow = (action.attacks ?? [action]).some((x) => {
+      const a = byKey.get(x.use);
+      return a?.weapon && a.melee;
+    });
+    if (!blow) throw new Error(`${second.label} needs a melee weapon attack first`);
+  }
   let move: Choice["move"] = null;
   const m = raw?.move;
   if (m && (m.toward || m.away_from || m.awayFrom)) {
@@ -210,12 +355,20 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
 }
 
 /**
- * The turn a careful default would take when the model cannot answer in time: the first attack
- * that reaches the nearest enemy (moving up first), else close in on it, else dodge.
+ * The turn a careful default would take when the model cannot answer in time: an area that catches two
+ * or more, else all the attacks it has on the nearest enemy it can reach (moving up first), else close
+ * in, else dodge. A creature that shoots better than it strikes shoots.
  */
 export function fallbackChoice(npc: NpcSnap): Choice {
+  const none: Choice = {
+    move: null,
+    action: { use: "dodge" },
+    bonus: null,
+    say: "",
+    reason: "fallback",
+  };
   const enemies = npc.creatures
-    .filter((c) => c.side === "enemy" && c.state !== "down")
+    .filter((c) => c.side === "enemy" && standing(c))
     .sort((a, b) => a.distanceFt - b.distanceFt);
   const strikes = (c: CreatureSnap) =>
     npc.activities.some(
@@ -227,14 +380,12 @@ export function fallbackChoice(npc: NpcSnap): Choice {
     enemies.find(strikes) ??
     enemies.find((c) => !c.totalCover && !c.untargetable) ??
     enemies[0];
-  const none: Choice = {
-    move: null,
-    action: { use: "dodge" },
-    bonus: null,
-    say: "",
-    reason: "fallback",
-  };
   if (!nearest) return none;
+  const burst = npc.activities.find(
+    (a) =>
+      a.timing === "action" && a.area && (a.area.hits?.length ?? 0) >= 2 && !a.area.spills?.length,
+  );
+  if (burst) return { ...none, action: { use: burst.key } };
   const attacks = npc.activities.filter(
     (a) =>
       a.timing === "action" &&
@@ -242,28 +393,49 @@ export function fallbackChoice(npc: NpcSnap): Choice {
       a.aims !== "ally" &&
       reachable(a, nearest, npc.speedFt),
   );
-  const attack = attacks.find((a) => a.proficient !== false) ?? attacks[0];
+  const fit = attacks.filter((a) => a.proficient !== false);
+  const pool = fit.length ? fit : attacks;
+  // The hardest hit; from where it stands rather than after a walk, when both hurt alike.
+  const walkOf = (a: ActivitySnap) => nearest.walkFt?.[a.key] ?? 0;
+  const attack = [...pool].sort(
+    (a, b) => (b.harm ?? 0) - (a.harm ?? 0) || walkOf(a) - walkOf(b),
+  )[0];
   if (attack) {
     const walk = nearest.walkFt?.[attack.key];
     const needsMove =
       walk !== undefined
         ? (walk ?? 0) > 0
         : attack.rangeFt !== null && nearest.distanceFt > attack.rangeFt;
+    const one = { use: attack.key, targets: [nearest.name] };
+    const all =
+      npc.multi && roomFor(npc.multi, [], factsOf(attack)) > 0
+        ? fillAttacks([one], npc, npc.speedFt)
+        : [one];
     return {
       ...none,
       move: needsMove ? { toward: nearest.name, when: "before" } : null,
-      action: { use: attack.key, targets: [nearest.name] },
+      action: all.length > 1 ? { use: "multiattack", attacks: all } : one,
     };
   }
   return { ...none, move: { toward: nearest.name, when: "before" }, action: { use: "dash" } };
 }
 
+const COMMON: Record<CommonAction, string> = {
+  dash: "move up to your speed again",
+  disengage: "nobody can strike at you as you move away this turn",
+  hide: "get out of sight and hide (Stealth, DC 15)",
+};
+
 /** The menu as the model reads it. */
 export function describeMenu(npc: NpcSnap): string {
   const lines: string[] = [];
   lines.push(
-    `You are ${npc.name} (${npc.role}). You are ${npc.state}${npc.conditions.length ? `; conditions: ${npc.conditions.join(", ")}` : ""}. Speed ${npc.speedFt} ft.`,
+    `You are ${npc.name} (${npc.role}). You are ${npc.state}${npc.conditions.length ? `; conditions: ${npc.conditions.join(", ")}` : ""}. ${npc.speedFt ? `Speed ${npc.speedFt} ft${npc.stands ? " left after standing up from prone" : ""}.` : "You cannot move."}`,
   );
+  if (npc.concentrating)
+    lines.push(
+      `You are concentrating on ${npc.concentrating}: another concentration spell would end it.`,
+    );
   lines.push("", "Creatures you can see (distance now):");
   for (const c of npc.creatures) {
     const looks = [
@@ -284,54 +456,95 @@ export function describeMenu(npc: NpcSnap): string {
       .filter(Boolean)
       .join(", ");
     lines.push(
-      `- ${c.name} — ${c.side}${looks ? ` (${looks})` : ""}, ${c.distanceFt} ft, ${c.state}${c.conditions.length ? `, ${c.conditions.join(", ")}` : ""}${c.totalCover ? " (behind total cover: cannot be targeted from here)" : c.walkable === false ? " (beyond a wall or window: no way to walk up to it)" : ""}`,
+      `- ${c.name} — ${c.side}${looks ? ` (${looks})` : ""}, ${c.distanceFt} ft, ${c.state}${c.conditions.length ? `, ${c.conditions.join(", ")}` : ""}${c.totalCover ? " (behind total cover)" : c.walkable === false ? " (beyond a wall or window: no way to walk up to it)" : ""}`,
     );
   }
   if (!npc.creatures.length) lines.push("- none");
-  const list = (t: Timing) =>
-    npc.activities
-      .filter((a) => a.timing === t)
-      .map((a) => {
-        const range = a.rangeFt === null ? "" : `, range ${a.rangeFt} ft`;
-        const tgt = a.targeted
-          ? `, targets ${a.maxTargets || "any number of"} ${a.aims === "any" ? "creature" : a.aims}(s)`
-          : "";
-        const prof = a.proficient === false ? " (not proficient)" : "";
-        const walled = a.targeted
-          ? npc.creatures
-              .filter((c) => !c.totalCover && c.blocked?.includes(a.key))
-              .map((c) => c.name)
-          : [];
-        // Who it can be used on this turn, worked out here: the model used to guess at reach.
-        const measured =
-          a.targeted && npc.creatures.some((c) => fits(a, c) && c.walkFt?.[a.key] !== undefined);
-        if (measured) {
-          const who = npc.creatures
-            .filter((c) => fits(a, c) && c.state !== "down" && reachable(a, c, npc.speedFt))
-            .map((c) => {
-              const ft = c.walkFt?.[a.key];
-              return ft ? `${c.name} (after walking ${ft} ft)` : c.name;
-            });
-          const can = who.length
-            ? `can be used on: ${who.join(", ")}`
-            : "nobody in reach this turn";
-          return `- ${a.key}: ${a.label}${prof}${range}${tgt}${a.note ? ` — ${a.note}` : ""} — ${can}`;
-        }
-        const wall = walled.length ? ` — a wall blocks it at ${walled.join(", ")}` : "";
-        return `- ${a.key}: ${a.label}${prof}${range}${tgt}${a.note ? ` — ${a.note}` : ""}${wall}`;
-      });
-  const actions = list("action");
-  lines.push("", "Actions (one per turn):", ...actions);
-  if (!npc.activities.some((a) => a.timing === "action" && a.targeted && a.aims !== "ally")) {
+  const beside = npc.creatures.filter(
+    (c) => c.side === "enemy" && standing(c) && c.distanceFt <= 5,
+  );
+  if (beside.length)
+    lines.push(
+      `(${beside.map((c) => c.name).join(", ")} can strike at you if you walk out of reach without disengaging, and spoils your aim with ranged attacks.)`,
+    );
+  const describe = (a: ActivitySnap): string => {
+    const range = a.rangeFt === null || a.area ? "" : `, range ${a.rangeFt} ft`;
+    const tgt =
+      a.targeted && !a.afterHit
+        ? `, targets ${a.maxTargets || "any number of"} ${a.aims === "any" ? "creature" : a.aims}(s)`
+        : "";
+    const traits = [
+      a.proficient === false ? "not proficient" : "",
+      a.imposes?.length ? `can leave them ${a.imposes.join(", ").toLowerCase()}` : "",
+      a.slot ? "uses a spell slot" : "",
+      a.concentration ? "concentration" : "",
+      a.offhand ? "only after an attack with another Light weapon" : "",
+      a.volleys ? `${a.volleys} attacks in one casting` : "",
+      a.afterHit
+        ? "with a melee weapon attack this turn: strikes whoever it hits, kept if it misses"
+        : "",
+    ].filter(Boolean);
+    const head = `- ${a.key}: ${a.label}${traits.length ? ` (${traits.join("; ")})` : ""}${range}${tgt}${a.note ? ` — ${a.note}` : ""}`;
+    if (a.area) {
+      const what = `${a.area.sizeFt}-ft ${a.area.shape}, aimed for you, no target needed`;
+      const now = a.area.hits?.length
+        ? `would catch ${a.area.hits.join(", ")}${a.area.spills?.length ? `, but also your allies ${a.area.spills.join(", ")}` : ""}`
+        : areaOpen(a, npc, npc.speedFt)
+          ? "catches nobody from here, but you can walk close enough"
+          : "nobody in reach this turn";
+      return `${head} — ${what} — ${now}`;
+    }
+    const walled = a.targeted
+      ? npc.creatures.filter((c) => !c.totalCover && c.blocked?.includes(a.key)).map((c) => c.name)
+      : [];
+    // Who it can be used on this turn, worked out here: the model used to guess at reach.
+    const measured =
+      a.targeted && npc.creatures.some((c) => fits(a, c) && c.walkFt?.[a.key] !== undefined);
+    if (measured) {
+      const who = npc.creatures
+        .filter(
+          (c) => fits(a, c) && (a.aims === "ally" || standing(c)) && reachable(a, c, npc.speedFt),
+        )
+        .map((c) => {
+          const ft = c.walkFt?.[a.key];
+          return ft ? `${c.name} (after walking ${ft} ft)` : c.name;
+        });
+      if (a.aims === "ally") who.unshift(SELF);
+      return `${head} — ${who.length ? `can be used on: ${who.join(", ")}` : "nobody in reach this turn"}`;
+    }
+    return `${head}${walled.length ? ` — a wall blocks it at ${walled.join(", ")}` : ""}`;
+  };
+  const list = (t: Timing) => npc.activities.filter((a) => a.timing === t).map(describe);
+  lines.push("", "Actions (one per turn):", ...list("action"));
+  if (
+    !npc.activities.some(
+      (a) => a.timing === "action" && (a.targeted || a.area) && a.aims !== "ally",
+    )
+  )
     lines.push("- (no attack you can make: nothing in reach to use, or no ammunition)");
+  if (npc.multi) {
+    const caps = npc.multi.caps
+      ? Object.entries(npc.multi.caps)
+          .map(([n, k]) => `${n} up to ${k}`)
+          .join(", ")
+      : "with any weapon";
+    lines.push(
+      `- multiattack: ${npc.multi.max} in one action (${caps}); the targets may differ${npc.multiattack ? `. ${npc.multiattack}` : ""}`,
+    );
   }
-  if (npc.multiattack) lines.push(`- multiattack: ${npc.multiattack}`);
   if (npc.unusable?.length) lines.push(`- (not usable now: ${npc.unusable.join(", ")})`);
+  const cover =
+    npc.hideFt === undefined
+      ? "try to hide (a Stealth roll)"
+      : npc.hideFt === null || npc.hideFt > npc.speedFt
+        ? null
+        : `${COMMON.hide}${npc.hideFt ? `, behind cover ${npc.hideFt} ft away` : ", you are out of their sight here"}`;
   lines.push(
     "- dash: move up to twice your speed this turn",
+    `- disengage: ${COMMON.disengage}`,
     "- dodge: take the Dodge action",
-    "- hide: try to hide (a Stealth roll)",
   );
+  if (cover) lines.push(`- hide: ${cover}`);
   if (npc.canHelp)
     lines.push(
       "- help: feint at an enemy within 5 ft (targets: that enemy) so your allies' next attack on it has advantage",
@@ -349,6 +562,9 @@ export function describeMenu(npc: NpcSnap): string {
       "- mercy: your foes have stopped fighting: spare them, taking their weapons, armour and coin",
     );
   const bonus = list("bonus");
+  for (const k of npc.bonusMoves ?? [])
+    if (k !== "hide") bonus.push(`- ${k}: ${COMMON[k]}`);
+    else if (cover) bonus.push(`- hide: ${cover}`);
   lines.push("", "Bonus actions (at most one):", ...(bonus.length ? bonus : ["- none"]));
   return lines.join("\n");
 }

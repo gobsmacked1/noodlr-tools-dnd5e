@@ -8,6 +8,8 @@ export const SETTINGS = {
   npcMorale: "npcMorale",
   npcBanter: "npcBanter",
   npcIdle: "npcIdle",
+  npcRoles: "npcRoles",
+  npcNotes: "npcNotes",
 } as const;
 
 /** Fast and inexpensive: NPC turns call a model far more often than conversation does. */

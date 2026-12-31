@@ -49,6 +49,22 @@ export function registerSettings(): void {
     type: Boolean,
     default: true,
   });
+  game.settings.register(MODULE_ID, SETTINGS.npcRoles, {
+    name: "NOODLR_TOOLS.Settings.NpcRoles.Name",
+    hint: "NOODLR_TOOLS.Settings.NpcRoles.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+  });
+  game.settings.register(MODULE_ID, SETTINGS.npcNotes, {
+    name: "NOODLR_TOOLS.Settings.NpcNotes.Name",
+    hint: "NOODLR_TOOLS.Settings.NpcNotes.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false,
+  });
   game.settings.register(MODULE_ID, SETTINGS.ambushLaunch, {
     scope: "world",
     config: false,
