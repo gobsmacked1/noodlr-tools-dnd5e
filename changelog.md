@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.1
+
+- **A creature under the Command spell obeys it.** Approach, Drop, Flee, Grovel and Halt now take its whole turn. With Gambit's Premades the word was only announced, and the creature fought on.
+- **Leaders give livelier orders.** They know what each companion can do, remember their last orders, can have a foe hindered, and no longer send everyone at the same target by name.
+- Fewer creatures' turns fall to the careful default: there is a third try when time allows.
+
 ## 0.15.0
 
 - **Hostile creatures follow a leader.** One is chosen as a fight starts: challenge rating counts most, then Intelligence and Charisma, then hit points; equals draw lots. Each round it names a foe to go for and orders its companions to attack, hold, protect, hide or fall back. Those who hear it and know the language try to obey, as far as their wits go.

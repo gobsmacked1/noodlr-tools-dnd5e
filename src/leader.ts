@@ -24,6 +24,7 @@ import { neverYields } from "./morale";
 import { parseReply } from "./prompt";
 import { ROLE_SUMMARY } from "./roles";
 import { leaderModel, leadersOn, npcTurnsOn } from "./settings";
+import { readSheet } from "./sheet";
 import { healthState, natureOf, roleOf, snapshot, type Snapshot } from "./snapshot";
 import { shout } from "./speech";
 
@@ -51,6 +52,8 @@ interface Command {
   given: (Plotted & { round: number; heard: Set<string> }) | null;
   /** The last orders shouted: the same again is not shouted again. */
   said: string;
+  /** The last orders in words, for its next plan. */
+  words: string;
   shaken: Set<string>;
 }
 
@@ -90,7 +93,15 @@ export function leaderOf(combat: any): { token: any; news: string | null } | nul
   let c = commands.get(combat.id);
   const first = !c;
   if (!c) {
-    c = { leader: null, known: new Set(), plan: null, given: null, said: "", shaken: new Set() };
+    c = {
+      leader: null,
+      known: new Set(),
+      plan: null,
+      given: null,
+      said: "",
+      words: "",
+      shaken: new Set(),
+    };
     commands.set(combat.id, c);
   }
   const band = bandOf(combat);
@@ -114,8 +125,9 @@ export function leaderOf(combat: any): { token: any; news: string | null } | nul
   c.plan = null;
   c.given = null;
   c.said = "";
-  const fallen =
-    was && !old ? [...combat.combatants].find((x: any) => x.tokenId === was)?.token : null;
+  c.words = "";
+  const before = [...combat.combatants].find((x: any) => x.tokenId === was)?.token;
+  const fallen = was && !old ? before : null;
   if (fallen && !alive(fallen))
     for (const t of band) {
       const n = natureOf(t.actor);
@@ -123,7 +135,7 @@ export function leaderOf(combat: any): { token: any; news: string | null } | nul
     }
   const shaken = [...c.shaken].map((id) => band.find((t) => t.id === id)?.name).filter(Boolean);
   log(
-    `leader: ${token ? `${token.name} leads` : "nobody leads"}${was ? ` (${fallen?.name ?? "the one before"} does not any more)` : ""}${shaken.length ? `; shaken: ${shaken.join(", ")}` : ""}`,
+    `leader: ${token ? `${token.name} leads` : "nobody leads"}${was ? ` (after ${before?.name ?? "one who is gone"}${fallen ? "" : ", outranked"})` : ""}${shaken.length ? `; shaken: ${shaken.join(", ")}` : ""}`,
   );
   if (!token) return null;
   return { token, news: first ? null : `${token.name} leads them now.` };
@@ -139,6 +151,16 @@ function membersFor(leader: any, snap: Snapshot, combat: any): Map<string, any> 
     if (!out.has(name)) out.set(name, t);
   }
   return out;
+}
+
+/** What one of its band can do besides plain blows, for whoever plans: "; can use Faerie Fire, Blindness". */
+function tricksOf(t: any): string {
+  const names = readSheet(t.actor)
+    .options.map((x) => x.snap)
+    .filter((a) => !a.weapon && (a.imposes?.length || a.saveOnly || a.area || a.aims === "ally"))
+    .map((a) => a.label.replace(/ \[[^\]]*\]$/, ""));
+  const few = [...new Set(names)].slice(0, 5);
+  return few.length ? `; can use ${few.join(", ")}` : "";
 }
 
 async function plot(combat: any, combatant: any): Promise<Plotted | null> {
@@ -158,13 +180,14 @@ async function plot(combat: any, combatant: any): Promise<Plotted | null> {
   });
   const bandLines = [...band].map(([n, t]) => {
     const { role } = roleOf(t);
-    return `- ${n}: ${role} (${ROLE_SUMMARY[role]}), ${healthState(t.actor.system?.attributes?.hp)}, ${gapFt(leader, t)} ft from you${has(t, "hiding", "hidden") ? ", hidden" : ""}`;
+    return `- ${n}: ${role} (${ROLE_SUMMARY[role]}), ${healthState(t.actor.system?.attributes?.hp)}, ${gapFt(leader, t)} ft from you${has(t, "hiding", "hidden") ? ", hidden" : ""}${tricksOf(t)}`;
   });
+  const last = commands.get(combat.id)?.words;
   const messages: { role: "system" | "user" | "assistant"; content: string }[] = [
     { role: "system", content: LEADER_SYSTEM },
     {
       role: "user",
-      content: `You are ${snap.npc.name} (${snap.npc.role}), ${snap.npc.state}.\nHow you think (${snap.tier.label} mind): ${snap.tier.mind}\n\nFoes you can see:\n${foeLines.join("\n")}\n\nYour band:\n${bandLines.join("\n")}\n\nYour orders for this round?`,
+      content: `You are ${snap.npc.name} (${snap.npc.role}), ${snap.npc.state}.\nHow you think (${snap.tier.label} mind): ${snap.tier.mind}\n\nFoes you can see:\n${foeLines.join("\n")}\n\nYour band:\n${bandLines.join("\n")}${last ? `\n\nYour last orders were: ${last}. Did they work?` : ""}\n\nYour orders for this round?`,
     },
   ];
   const until = Date.now() + PLAN_MS;
@@ -239,7 +262,9 @@ async function command(combat: any, combatant: any, snap: Snapshot): Promise<str
   const up = (id: string | null) => Boolean(id && alive(tokens?.get(id)));
   const target = up(plan.target) && nameIn(snap, plan.target) ? plan.target : null;
   const orders = plan.orders
-    .map((o) => (o.stance === "attack" && !up(o.whom) ? { ...o, whom: target } : o))
+    .map((o) =>
+      ["attack", "hinder"].includes(o.stance) && !up(o.whom) ? { ...o, whom: target } : o,
+    )
     .filter(
       (o) => up(o.who) && (o.stance === "attack" || o.stance === "protect" ? up(o.whom) : true),
     );
@@ -262,6 +287,7 @@ async function command(combat: any, combatant: any, snap: Snapshot): Promise<str
     target ? `all on ${called(target)}` : "",
     ...orders.map((o) => `${called(o.who)}: ${orderWords(o.stance, o.whom && called(o.whom))}`),
   ].filter(Boolean);
+  c.words = words.join("; ");
   const key = JSON.stringify([target, orders]);
   const again = key === c.said;
   c.said = key;

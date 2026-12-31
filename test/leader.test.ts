@@ -97,7 +97,7 @@ test("a plan keeps the orders that make sense", () => {
     target: "wizard",
     orders: [
       { who: "Hexer", stance: "hide" },
-      { who: "worg", stance: "attack" },
+      { who: "worg", stance: "attack", whom: "Cleric" },
       { who: "Worg", stance: "hold" },
       { who: "Dragon", stance: "attack", whom: "Cleric" },
       { who: "Hexer", stance: "sing" },
@@ -108,8 +108,18 @@ test("a plan keeps the orders that make sense", () => {
   assert.equal(p.target, "Wizard");
   assert.deepEqual(p.orders, [
     { who: "Hexer", stance: "hide", whom: null },
-    { who: "Worg", stance: "attack", whom: "Wizard" },
+    { who: "Worg", stance: "attack", whom: "Cleric" },
   ]);
+  const rush = read({
+    target: "Wizard",
+    orders: [{ who: "Worg", stance: "attack", whom: "wizard" }],
+  });
+  assert.deepEqual(rush.orders, [], "the common target needs no order of its own");
+  const hex = read({
+    target: "Cleric",
+    orders: [{ who: "Hexer", stance: "hinder", whom: "Wizard" }],
+  });
+  assert.deepEqual(hex.orders, [{ who: "Hexer", stance: "hinder", whom: "Wizard" }]);
   assert.equal(p.shout, "Get the wizard!");
   const guard = read({ orders: [{ who: "Worg", stance: "protect", whom: "me" }] });
   assert.deepEqual(guard.orders, [{ who: "Worg", stance: "protect", whom: "Captain" }]);

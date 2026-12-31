@@ -5,6 +5,7 @@
 import { carryOut, endOwnDodge, foesOf, takeDodge } from "./act";
 import { partyStoodDown } from "./aggression";
 import { maybeBanter } from "./banter";
+import { obeyCommand, takeCommand } from "./commanded";
 import { MODULE_ID, log, warn } from "./constants";
 import { advise, inRole } from "./doctrine";
 import { gapFt } from "./help";
@@ -72,6 +73,13 @@ export async function takeTurn(
     return true;
   }
   await endOwnDodge(combatant.actor);
+  const word = takeCommand(combatant.actor);
+  if (word) {
+    await obeyCommand(combat, combatant.token, word).catch((err) =>
+      warn(`${combatant.name}: could not do as commanded:`, err),
+    );
+    return true;
+  }
   if (Number(combatant.token?.disposition) === 0) {
     await standAside(combat, combatant.token);
     return true;
@@ -253,7 +261,8 @@ async function decide(
   let think = true;
   // A refused turn that is sound without its bonus action: played if the second answer is no better.
   let spare: Choice | null = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  // As often as there is time for: an empty reply and a slip cost the Goblin Boss his turn, 10 s in.
+  for (let attempt = 0; attempt < 3; attempt++) {
     if (problem) {
       if (until - Date.now() < RETRY_MIN_MS) break;
       messages.push({

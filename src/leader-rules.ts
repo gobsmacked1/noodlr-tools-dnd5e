@@ -106,7 +106,7 @@ export function elect(band: Candidate[], random: () => number = Math.random): st
 
 // --- orders ------------------------------------------------------------------------------------
 
-export const STANCES = ["attack", "hold", "protect", "hide", "fall back"] as const;
+export const STANCES = ["attack", "hinder", "hold", "protect", "hide", "fall back"] as const;
 export type Stance = (typeof STANCES)[number];
 
 export interface Order {
@@ -126,10 +126,11 @@ export interface Plan {
 
 export const LEADER_SYSTEM = `You lead a band of creatures in a Dungeons & Dragons 5e (2024) fight. Decide what your band does this round and shout it to them.
 - Think only as well as your mind allows (you are told how you think), and use only what you can see. Fight to win: gang up where it counts, use each of your band for what it is good at, use the ground, protect whoever is worth protecting, surprise your foes.
-- Name one foe for the band to go for, and give an order to each of your band who should do something particular: attack (whom), hold (stand its ground), protect (whom: one of the band, or "me"), hide, or fall back. Nobody needs an order just to have one.
+- "target" is the foe the band goes for: everyone without an order of their own attacks it. So give an order only to those who should do something else: attack another foe (whom), hinder a foe with a spell or trick (whom), hold (stand its ground), protect (whom: one of the band, or "me"), hide, or fall back.
+- Everyone rushing the same foe is a dull plan. Use what each of them can do: keep a caster busy while the rest strike elsewhere, send the hidden ones round, pull back whoever is nearly down, hold a doorway, set up a blow for the next round. Change the plan when it is not working.
 - The shout is what everyone hears: one sentence of at most 15 words, in your own voice, saying the most important of these orders in plain words. PG-13.
 Reply with one JSON object only:
-{"target": "<foe>" | null, "orders": [{"who": "<one of your band>", "stance": "attack" | "hold" | "protect" | "hide" | "fall back", "whom": "<creature>" | null}], "shout": "<one sentence>", "plan": "<one short sentence: what you do yourself>"}`;
+{"target": "<foe>" | null, "orders": [{"who": "<one of your band>", "stance": "attack" | "hinder" | "hold" | "protect" | "hide" | "fall back", "whom": "<creature>" | null}], "shout": "<one sentence>", "plan": "<one short sentence: what you do yourself>"}`;
 
 /** The model's plan, cut down to what makes sense; throws when nothing of it does. */
 export function readPlan(raw: any, foes: string[], band: string[], self: string): Plan {
@@ -150,12 +151,12 @@ export function readPlan(raw: any, foes: string[], band: string[], self: string)
       stance === "protect" ? (me ? self : find(o?.whom, [...band, self])) : find(o?.whom, foes);
     // Attack nobody in particular is the common target; protecting nobody is no order.
     if (stance === "attack" && !whom && !target) continue;
+    if (stance === "hinder" && !whom && !target) continue;
     if (stance === "protect" && (!whom || whom === who)) continue;
-    orders.push({
-      who,
-      stance,
-      whom: stance === "attack" ? (whom ?? target) : stance === "protect" ? whom : null,
-    });
+    // To go for the common target needs no order of its own.
+    if (stance === "attack" && target && (whom ?? target) === target) continue;
+    const at = stance === "attack" || stance === "hinder" ? (whom ?? target) : null;
+    orders.push({ who, stance, whom: stance === "protect" ? whom : at });
   }
   if (!target && !orders.length) throw new Error("no order names a foe or one of your band");
   const line = (v: unknown, cap: number) =>
@@ -172,6 +173,8 @@ export function orderWords(stance: Stance, whom: string | null): string {
   switch (stance) {
     case "attack":
       return `attack ${whom}`;
+    case "hinder":
+      return `hinder ${whom} with a spell or trick`;
     case "hold":
       return "hold your ground";
     case "protect":
@@ -188,6 +191,7 @@ export function obeyed(stance: Stance, whom: string | null, c: Choice, n: NpcSna
   const uses = [c.action, ...(c.action.attacks ?? []), ...(c.bonus ? [c.bonus] : [])];
   switch (stance) {
     case "attack":
+    case "hinder":
       return uses.some(
         (u) =>
           u.targets?.includes(whom ?? "") ||
