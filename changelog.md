@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.2
+
+- **A leader thinks with Polly's model**, for its orders and its own turns, for as long as it leads; the other creatures keep the model for NPC turns. If Polly's model is slow or its answer is no use, the other one is asked. The separate setting for a leader's model is gone.
+- A leader knows what it can do itself, and no longer promises healing it does not have.
+
 ## 0.15.1
 
 - **A creature under the Command spell obeys it.** Approach, Drop, Flee, Grovel and Halt now take its whole turn. With Gambit's Premades the word was only announced, and the creature fought on.

@@ -128,7 +128,7 @@ export const LEADER_SYSTEM = `You lead a band of creatures in a Dungeons & Drago
 - Think only as well as your mind allows (you are told how you think), and use only what you can see. Fight to win: gang up where it counts, use each of your band for what it is good at, use the ground, protect whoever is worth protecting, surprise your foes.
 - "target" is the foe the band goes for: everyone without an order of their own attacks it. So give an order only to those who should do something else: attack another foe (whom), hinder a foe with a spell or trick (whom), hold (stand its ground), protect (whom: one of the band, or "me"), hide, or fall back.
 - Everyone rushing the same foe is a dull plan. Use what each of them can do: keep a caster busy while the rest strike elsewhere, send the hidden ones round, pull back whoever is nearly down, hold a doorway, set up a blow for the next round. Change the plan when it is not working.
-- The shout is what everyone hears: one sentence of at most 15 words, in your own voice, saying the most important of these orders in plain words. PG-13.
+- The shout is what everyone hears: one sentence of at most 15 words, in your own voice, saying the most important of these orders in plain words. Promise nothing you cannot do yourself. PG-13.
 Reply with one JSON object only:
 {"target": "<foe>" | null, "orders": [{"who": "<one of your band>", "stance": "attack" | "hinder" | "hold" | "protect" | "hide" | "fall back", "whom": "<creature>" | null}], "shout": "<one sentence>", "plan": "<one short sentence: what you do yourself>"}`;
 

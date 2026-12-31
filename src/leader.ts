@@ -187,7 +187,7 @@ async function plot(combat: any, combatant: any): Promise<Plotted | null> {
     { role: "system", content: LEADER_SYSTEM },
     {
       role: "user",
-      content: `You are ${snap.npc.name} (${snap.npc.role}), ${snap.npc.state}.\nHow you think (${snap.tier.label} mind): ${snap.tier.mind}\n\nFoes you can see:\n${foeLines.join("\n")}\n\nYour band:\n${bandLines.join("\n")}${last ? `\n\nYour last orders were: ${last}. Did they work?` : ""}\n\nYour orders for this round?`,
+      content: `You are ${snap.npc.name} (${roleOf(leader).role}), ${snap.npc.state}${tricksOf(leader) || "; you have weapons only: no spells, no healing"}.\nHow you think (${snap.tier.label} mind): ${snap.tier.mind}\n\nFoes you can see:\n${foeLines.join("\n")}\n\nYour band:\n${bandLines.join("\n")}${last ? `\n\nYour last orders were: ${last}. Did they work?` : ""}\n\nYour orders for this round?`,
     },
   ];
   const until = Date.now() + PLAN_MS;
