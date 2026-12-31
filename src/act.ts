@@ -367,6 +367,13 @@ async function useOnce(u: Use, t: Turn, paid: boolean): Promise<boolean> {
       log(`${snap.npc.name}: ${targets[0].name} is out of reach for ${o.label}; holds it`);
       return false;
     }
+    // Walked up for the first; Midi QoL refuses the whole use for one target too far (Bane, 2026-12-31).
+    const near = targets.filter(
+      (x, k) => k === 0 || gapFt(snap.token, x) <= o.rangeFt! + OFF_SQUARE_FT,
+    );
+    if (near.length < targets.length)
+      log(`${snap.npc.name}: ${o.label} reaches ${near.map((x) => x.name).join(", ")} only`);
+    targets = near;
   }
 
   // Midi ends a use it will not allow (total cover, an unseen target, out of range) with no workflow

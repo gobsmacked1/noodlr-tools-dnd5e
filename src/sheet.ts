@@ -390,8 +390,11 @@ export function readSheet(
     harms: 0,
     aids: 0,
   };
+  // Counted, not taken from the list's length: a twin weapon is taken off the list again below, and the
+  // next option then got a key that was in use (a Rogue's shortsword and its second one, 2026-12-31).
+  let count = 0;
   const push = (snap: Omit<ActivitySnap, "key">, activity: any, cast?: any) =>
-    options.push({ snap: { ...snap, key: `a${options.length + 1}` }, activity, cast });
+    options.push({ snap: { ...snap, key: `a${++count}` }, activity, cast });
 
   for (const item of all) {
     if (/^multiattack\b/i.test(item.name)) {

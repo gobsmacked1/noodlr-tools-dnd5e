@@ -376,6 +376,38 @@ test("a name for a key, or the second weapon for the first, is taken as it was m
   assert.throws(() => used("Greataxe"), /not one of your options/);
 });
 
+test("two of the same Light weapon: every option keeps a key of its own", () => {
+  const sword = (id: string, name: string) => {
+    const item: any = {
+      id,
+      name,
+      type: "weapon",
+      system: {
+        properties: new Set(["lgt"]),
+        attackModes: [{ value: "oneHanded" }, { value: "offhand" }],
+        range: { reach: 5 },
+        activities: [],
+      },
+    };
+    item.system.activities = [
+      {
+        uuid: id,
+        type: "attack",
+        name: "Attack",
+        item,
+        activation: { type: "action" },
+        attack: { type: { value: "melee" } },
+        target: { affects: { type: "creature" } },
+      },
+    ];
+    return item;
+  };
+  const items = [sword("1", "Shortsword"), sword("2", "Shortsword"), sword("3", "Dagger")];
+  const keys = readSheet({ ...hero(5), items }).options.map((o) => o.snap.key);
+  assert.equal(keys.length, 3, "two weapons and the extra attack");
+  assert.equal(new Set(keys).size, 3, keys.join(" "));
+});
+
 test("with no enemy in view the menu says where the fighting is", () => {
   const lost: NpcSnap = { ...boss, creatures: [], fighting: { direction: "north", feet: 60 } };
   assert.match(

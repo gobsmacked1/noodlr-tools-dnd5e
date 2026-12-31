@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.3
+
+- A character with two of the same weapon no longer has two options under one key: its choices were refused
+  or failed.
+- A spell with several targets is cast on those in range instead of being refused for the one too far.
+- Fewer creatures' turns fall to the careful default when the model sends an empty reply.
+
 ## 0.14.2
 
 - **Spells that work on one kind of creature are used on that kind.** Hold Person is for humanoids and

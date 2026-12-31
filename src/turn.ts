@@ -233,6 +233,8 @@ async function decide(
   ];
   const until = Date.now() + DECISION_MS;
   let problem = "";
+  // An empty reply has spent its tokens on thinking: the second time it answers without.
+  let think = true;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (problem) {
       if (until - Date.now() < RETRY_MIN_MS) break;
@@ -248,10 +250,10 @@ async function decide(
         messages,
         // Reasoning counts against this on some providers: 500 cut 6 of 33 replies short once the
         // prompt carried the tier, rules and foes.
-        maxTokens: 900,
+        maxTokens: 1500,
         temperature: 0.7,
         // Low reasoning keeps a choice to a couple of seconds; the default can take most of a turn.
-        reasoning: { effort: "low" },
+        reasoning: think ? { effort: "low" } : { enabled: false },
         signal: AbortSignal.any([
           signal,
           AbortSignal.timeout(Math.max(1, Math.min(ANSWER_MS, until - Date.now()))),
@@ -260,9 +262,11 @@ async function decide(
     } catch (err) {
       if (signal.aborted) throw err;
       problem = `no answer: ${(err as Error).message}`;
+      think = false;
       log(`${snap.npc.name}: ${problem}`);
       continue;
     }
+    if (!text.trim()) think = false;
     if (text.trim()) messages.push({ role: "assistant", content: text });
     try {
       return validateChoice(parseReply(text), snap.npc);

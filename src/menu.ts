@@ -332,7 +332,7 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
       const first = npc.activities.find(
         (x) => x.timing === "action" && x.item === a.item && x.melee,
       );
-      if (first) return checkUse({ ...u, use: first.key }, timing, within);
+      if (first && first.key !== a.key) return checkUse({ ...u, use: first.key }, timing, within);
     }
     if (a.timing !== timing)
       throw new Error(`${a.label} is not a${timing === "bonus" ? " bonus" : "n"} action`);
