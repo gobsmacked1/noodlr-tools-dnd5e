@@ -31,7 +31,7 @@ export interface Snapshot {
   options: Map<string, SheetOption>;
   creatures: Map<string, any>;
   role: Role;
-  leader: boolean;
+  support: boolean;
   tactics: string;
   tier: Tier;
   nature: Nature;
@@ -51,13 +51,11 @@ export function natureOf(actor: any): Nature {
 }
 
 /** Its role in a fight, read from its sheet, or as the Gamemaster set it on the token or actor. */
-export function roleOf(token: any): { role: Role; leader: boolean; set: boolean } {
+export function roleOf(token: any): { role: Role; support: boolean; set: boolean } {
   const actor = token?.actor;
   const set = token?.flags?.[MODULE_ID]?.role ?? actor?.flags?.[MODULE_ID]?.role;
   const read = classify(readSheet(actor).facts);
-  return set?.role
-    ? { role: set.role, leader: Boolean(set.leader ?? read.leader), set: true }
-    : { ...read, set: false };
+  return set?.role ? { role: set.role, support: read.support, set: true } : { ...read, set: false };
 }
 
 /** It casts spells: spell items, or a spell slot with charges left. */
@@ -422,12 +420,12 @@ export function snapshot(
     : undefined;
 
   const set = roleOf(token);
-  const { role, leader } = set;
+  const { role, support } = set;
   const spell = [...(actor.concentration?.items ?? [])][0]?.name;
   const npc: NpcSnap = {
     name: token.name,
     speedFt,
-    role: leader ? `${role}, leader` : role,
+    role: support ? `${role}, support` : role,
     state: healthState(sys.attributes?.hp),
     conditions: statusNames(actor),
     activities: usable,
@@ -456,8 +454,8 @@ export function snapshot(
     options,
     creatures,
     role,
-    leader,
-    tactics: advise(role, leader, npc).join(" "),
+    support,
+    tactics: advise(role, support, npc).join(" "),
     tier,
     nature,
     again: () => snapshot(combatant, perceives, opts),

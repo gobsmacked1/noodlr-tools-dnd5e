@@ -40,12 +40,13 @@ export function npcTurnPrompt(
   menu: string,
   tactics: string,
   lore = "",
-  extra: { mind?: string; knowledge?: string } = {},
+  extra: { mind?: string; knowledge?: string; orders?: string } = {},
 ): string {
   return [
     menu,
     extra.mind ?? "",
     `How you fight: ${tactics}`,
+    extra.orders ?? "",
     extra.knowledge ?? "",
     lore,
     "Your turn.",

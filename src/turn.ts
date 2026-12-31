@@ -22,7 +22,8 @@ import { runOutcome } from "./outcomes";
 import { canGetAway, canReachAny, runForEdge, walkAway } from "./party/battle";
 import { NPC_SYSTEM, npcTurnPrompt, parseReply } from "./prompt";
 import { wallBetween } from "./reach";
-import { noteTurn } from "./rolecard";
+import { obedience, underCommand } from "./leader";
+import { noteTurn, tellNews } from "./rolecard";
 import { moraleOn, npcModel, npcTurnsOn } from "./settings";
 import { natureOf, snapshot, type Snapshot } from "./snapshot";
 import { HELD, speedOf, tierInfo } from "./tiers";
@@ -93,6 +94,10 @@ export async function takeTurn(
       return true;
     }
   }
+  const led = await underCommand(combat, combatant, snap);
+  if (led.news) tellNews(led.news);
+  if (ctx.signal.aborted) return false;
+  if (led.shaken && yields && snap.npc.morale) snap.npc.morale.flee = true;
   // Running is a choice only for a creature that can get off the map.
   if (snap.npc.morale?.flee && !canGetAway(combatant.token)) snap.npc.morale.flee = false;
 
@@ -139,13 +144,16 @@ export async function takeTurn(
         ? "\nYou are in a rage: you hit harder in melee and shrug off blows."
         : ""),
     knowledge: knowledgeParagraph(known),
+    orders: led.text,
   };
   // Banter at the start of its turn (its own chance, from its stat block), alongside the decision.
-  void maybeBanter(
-    combatant.token,
-    [...snap.creatures.values()].filter((t: any) => t?.actor?.hasPlayerOwner),
-    "turn",
-  ).catch(() => undefined);
+  // One who has just shouted orders has said enough.
+  if (!led.spoke)
+    void maybeBanter(
+      combatant.token,
+      [...snap.creatures.values()].filter((t: any) => t?.actor?.hasPlayerOwner),
+      "turn",
+    ).catch(() => undefined);
   let choice: Choice;
   let source = "model";
   try {
@@ -166,7 +174,7 @@ export async function takeTurn(
     .concat(snap.npc.canHelp ? ["help"] : []);
   const fits = inRole(snap.role, snap.npc, choice);
   log(
-    `${snap.npc.name} (${snap.npc.role}, tier ${snap.tier.tier}, ${source} in ${decided - started} ms${open.length ? `; open: ${open.join(", ")}` : ""}): ${summarize(choice)}${choice.reason ? ` — ${choice.reason}` : ""}${fits === null ? "" : fits ? " [in role]" : " [out of role]"}`,
+    `${snap.npc.name} (${snap.npc.role}, tier ${snap.tier.tier}, ${source} in ${decided - started} ms${open.length ? `; open: ${open.join(", ")}` : ""}): ${summarize(choice)}${choice.reason ? ` — ${choice.reason}` : ""}${fits === null ? "" : fits ? " [in role]" : " [out of role]"}${obedience(combat, combatant.token, snap, choice)}`,
   );
   noteTurn(combatant.token, snap, choice, inWords(choice, snap));
   // A way out of the fight replaces the whole turn: ledgered through noodlr, then (fleeing) a run.
@@ -224,7 +232,7 @@ const RETRY_MIN_MS = 4_000;
 
 async function decide(
   snap: Snapshot,
-  context: { lore: string; mind: string; knowledge: string },
+  context: { lore: string; mind: string; knowledge: string; orders: string },
   api: any,
   signal: AbortSignal,
 ): Promise<Choice> {
@@ -235,6 +243,7 @@ async function decide(
       content: npcTurnPrompt(describeMenu(snap.npc), snap.tactics, context.lore, {
         mind: context.mind,
         knowledge: context.knowledge,
+        orders: context.orders,
       }),
     },
   ];
@@ -402,7 +411,7 @@ export async function readTurn(
     hp: `${hp.value}/${hp.max}`,
     down: Number(hp.value) <= 0,
     menu: describeMenu(snap.npc),
-    advice: advise(snap.role, snap.leader, snap.npc),
+    advice: advise(snap.role, snap.support, snap.npc),
     npc: snap.npc,
   };
 }

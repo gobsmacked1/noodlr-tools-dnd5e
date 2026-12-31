@@ -65,6 +65,22 @@ export function registerSettings(): void {
     type: Boolean,
     default: false,
   });
+  game.settings.register(MODULE_ID, SETTINGS.npcLeaders, {
+    name: "NOODLR_TOOLS.Settings.NpcLeaders.Name",
+    hint: "NOODLR_TOOLS.Settings.NpcLeaders.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+  });
+  game.settings.register(MODULE_ID, SETTINGS.leaderModel, {
+    name: "NOODLR_TOOLS.Settings.LeaderModel.Name",
+    hint: "NOODLR_TOOLS.Settings.LeaderModel.Hint",
+    scope: "world",
+    config: true,
+    type: String,
+    default: "",
+  });
   game.settings.register(MODULE_ID, SETTINGS.ambushLaunch, {
     scope: "world",
     config: false,
@@ -88,6 +104,13 @@ export async function markLaunchPass(launch: string): Promise<void> {
 }
 
 export const npcTurnsOn = (): boolean => Boolean(game.settings.get(MODULE_ID, SETTINGS.npcTurns));
+
+export const leadersOn = (): boolean => Boolean(game.settings.get(MODULE_ID, SETTINGS.npcLeaders));
+
+/** The model slug for a leader's orders; blank: the one for NPC turns. */
+export function leaderModel(): string {
+  return String(game.settings.get(MODULE_ID, SETTINGS.leaderModel) ?? "").trim() || npcModel();
+}
 
 /** The model slug for NPC turns; blank falls back to the default, never to Polly's chat model. */
 export function npcModel(): string {

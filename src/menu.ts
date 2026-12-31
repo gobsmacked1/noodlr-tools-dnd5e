@@ -333,7 +333,8 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
       });
       return { use, attacks: fillAttacks(attacks, npc, budget) };
     }
-    const a = byKey.get(use) ?? byName(use, timing);
+    // "a2: Greatsword", copied from the menu whole, means a2.
+    const a = byKey.get(use) ?? byName(use, timing) ?? byKey.get(use.split(/[:\s]/)[0]);
     if (!a) throw new Error(`"${u?.use}" is not one of your options`);
     if (a.timing !== timing && a.offhand && timing === "action") {
       const first = npc.activities.find(

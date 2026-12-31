@@ -29,7 +29,8 @@ import {
 import { watchImpossibleMoves } from "./moves";
 import { watchRally } from "./rally";
 import { watchNpcReactions } from "./reactions";
-import { watchRoles } from "./rolecard";
+import { watchLeaders } from "./leader";
+import { tellNews, watchRoles } from "./rolecard";
 import { roleOf } from "./snapshot";
 import { registerSettings } from "./settings";
 import { registerSocial } from "./social";
@@ -106,6 +107,7 @@ Hooks.once("ready", () => {
   watchIdle();
   watchRally();
   watchRoles();
+  watchLeaders(tellNews);
   // The first canvasReady of a session fires before `ready`, and right after `ready` this client may
   // not yet count as the active GM: set the active scene's door DCs a few seconds in.
   setTimeout(() => {
@@ -142,7 +144,7 @@ Hooks.once("ready", () => {
        * careful default). For the playtest's emulated players; people play their own.
        */
       turns: { read: readTurn, play: playTurn, rules: PC_SYSTEM },
-      /** A creature's archetype: `{role, leader, set}`. */
+      /** A creature's archetype: `{role, support, set}`. */
       roleOf,
     };
 });

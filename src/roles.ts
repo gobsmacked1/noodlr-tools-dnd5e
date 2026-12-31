@@ -1,5 +1,5 @@
 // The seven tactical roles (the user's list, 2026-12-13), read from the sheet: Artillery, Brute, Soldier,
-// Skirmisher, Lurker, Controller, and Leader on top of any of them. Each role scores what speaks for it,
+// Skirmisher, Lurker, Controller, and Support on top of any of them (who leads is leader.ts). Each role scores what speaks for it,
 // against what is usual for the creature's challenge rating (an AC of 17 makes a CR 1/8 guard a Soldier,
 // and says nothing about a CR 15 one); the highest wins. Tuned on the 504 creatures of the 2024 Monster
 // Manual (scripts/role-census.mjs). What a role does in a fight is doctrine.ts.
@@ -101,10 +101,11 @@ export function scores(f: RoleFacts): Record<Role, number> {
   };
 }
 
-export function classify(f: RoleFacts): { role: Role; leader: boolean } {
+/** Its role; and support, on top of any role: it has something to do for its allies. */
+export function classify(f: RoleFacts): { role: Role; support: boolean } {
   const s = Object.entries(scores(f)) as [Role, number][];
   const role = s.reduce((a, b) => (b[1] > a[1] + 1e-9 ? b : a))[0];
-  return { role, leader: f.aids > 0 };
+  return { role, support: f.aids > 0 };
 }
 
 /** One line on each role, for the Gamemaster's card. */

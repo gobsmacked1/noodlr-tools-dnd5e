@@ -6,6 +6,7 @@
 //   — on a creature's token HUD, its role, with a choice to overrule the one read from the sheet.
 
 import { MODULE_ID, SETTINGS, warn } from "./constants";
+import { leaderOf } from "./leader";
 import type { Choice } from "./menu";
 import { ROLE_SUMMARY, type Role } from "./roles";
 import { roleOf, type Snapshot } from "./snapshot";
@@ -30,12 +31,17 @@ async function whisper(content: string): Promise<void> {
   }
 }
 
-function lineFor(token: any): string {
-  const { role, leader, set } = roleOf(token);
+/** A new leader in mid-fight, for the Gamemasters. */
+export function tellNews(text: string): void {
+  if (on(SETTINGS.npcRoles)) void whisper(`<p><strong>${esc(text)}</strong></p>`);
+}
+
+function lineFor(token: any, leads: boolean): string {
+  const { role, support, set } = roleOf(token);
   const tier = tierInfo(tierFor(Number(token.actor?.system?.abilities?.int?.value)));
   const side =
     Number(token.disposition) === -1 ? "" : Number(token.disposition) === 1 ? " (friendly)" : "";
-  return `<li><strong>${esc(token.name)}</strong>${side}: <strong>${role}${leader ? " + Leader" : ""}</strong>${set ? " (set by you)" : ""}, ${esc(ROLE_SUMMARY[role])}${leader ? "; rallies its allies" : ""}. <em>${esc(tier.label)} mind</em></li>`;
+  return `<li><strong>${esc(token.name)}</strong>${side}: <strong>${leads ? "Leader, " : ""}${role}${support ? " + Support" : ""}</strong>${set ? " (set by you)" : ""}, ${esc(ROLE_SUMMARY[role])}${support ? "; aids its allies" : ""}${leads ? "; orders the others about" : ""}. <em>${esc(tier.label)} mind</em></li>`;
 }
 
 const told = new Map<string, Set<string>>();
@@ -55,7 +61,10 @@ async function tell(combat: any): Promise<void> {
   if (!fresh.length) return;
   for (const t of fresh) known.add(t.id);
   const head = game.i18n.localize(first ? "NOODLR_TOOLS.Roles.Start" : "NOODLR_TOOLS.Roles.Join");
-  await whisper(`<p><strong>${esc(head)}</strong></p><ul>${fresh.map(lineFor).join("")}</ul>`);
+  const lead = leaderOf(combat);
+  const lines = fresh.map((t: any) => lineFor(t, lead?.token.id === t.id)).join("");
+  await whisper(`<p><strong>${esc(head)}</strong></p><ul>${lines}</ul>`);
+  if (lead?.news) tellNews(lead.news);
 }
 
 function tellSoon(combat: any): void {
@@ -101,7 +110,7 @@ function hudRole(hud: any, html: any): void {
   const list = document.createElement("div");
   list.className = "palette palette-list";
   list.dataset.palette = PALETTE;
-  const add = (role: Role | null, text: string, hint: string, chosen: boolean) => {
+  const add = (text: string, hint: string, chosen: boolean, pick: () => Promise<unknown>) => {
     const entry = document.createElement("a");
     entry.className = `palette-list-entry${chosen ? " active" : ""}`;
     if (hint) entry.dataset.tooltip = hint;
@@ -109,18 +118,28 @@ function hudRole(hud: any, html: any): void {
     span.textContent = text;
     entry.appendChild(span);
     entry.addEventListener("click", () => {
-      const done = role
-        ? doc.setFlag(MODULE_ID, "role", { role, leader: now.leader })
-        : doc.unsetFlag(MODULE_ID, "role");
-      void Promise.resolve(done)
+      void Promise.resolve(pick())
         .then(() => (hud.document === doc ? hud.render() : undefined))
         .catch((err) => warn("roles: could not set the role:", err));
     });
     list.appendChild(entry);
   };
   const auto = game.i18n.localize("NOODLR_TOOLS.Roles.Auto");
-  add(null, now.set ? auto : `${auto}: ${now.role}`, "", !now.set);
-  for (const r of ROLES) add(r, r, ROLE_SUMMARY[r], now.set && now.role === r);
+  add(now.set ? auto : `${auto}: ${now.role}`, "", !now.set, () =>
+    doc.unsetFlag(MODULE_ID, "role"),
+  );
+  for (const r of ROLES)
+    add(r, ROLE_SUMMARY[r], now.set && now.role === r, () =>
+      doc.setFlag(MODULE_ID, "role", { role: r }),
+    );
+  // Whether it leads its band: elected as a fight starts, unless one of these is picked (again: cleared).
+  const lead = doc.getFlag(MODULE_ID, "lead");
+  for (const v of ["yes", "no"]) {
+    const key = v === "yes" ? "NOODLR_TOOLS.Roles.Leads" : "NOODLR_TOOLS.Roles.NeverLeads";
+    add(game.i18n.localize(key), game.i18n.localize(`${key}Hint`), lead === v, () =>
+      lead === v ? doc.unsetFlag(MODULE_ID, "lead") : doc.setFlag(MODULE_ID, "lead", v),
+    );
+  }
   col.append(button, list);
 }
 

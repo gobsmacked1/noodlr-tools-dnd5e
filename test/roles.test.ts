@@ -34,7 +34,7 @@ test("a role is what stands out on the sheet, for its challenge rating", () => {
   assert.equal(role({ cr: 0.5, ac: 13, walkFt: 50, meleeDamage: 7.5 }), "Skirmisher", "a Worg");
   assert.equal(role({ stealthy: true, vanishes: true, evades: true, ac: 17 }), "Lurker");
   assert.equal(role({ hinders: 2, harms: 1, meleeDamage: 6 }), "Controller");
-  assert.equal(classify(facts({ aids: 1 })).leader, true);
+  assert.equal(classify(facts({ aids: 1 })).support, true);
 });
 
 const act = (key: string, extra: Partial<ActivitySnap> = {}): ActivitySnap => ({
@@ -79,7 +79,7 @@ const snap = (x: Partial<NpcSnap> = {}): NpcSnap => ({
 });
 
 test("each role is told what it means this turn, with names", () => {
-  const say = (role: any, leader = false, n = snap()) => advise(role, leader, n).join(" ");
+  const say = (role: any, support = false, n = snap()) => advise(role, support, n).join(" ");
   assert.match(say("Artillery"), /Fighter stands right next to you.*get away first \(Disengage/);
   assert.match(say("Brute"), /straight for Fighter \(5 ft\)/);
   assert.match(say("Soldier"), /Hold your ground against Fighter.*Pal needs shielding/);
@@ -91,7 +91,9 @@ test("each role is told what it means this turn, with names", () => {
   assert.match(say("Lurker", false, snap({ conditions: ["Hiding"] })), /You are hidden: strike/);
   assert.match(say("Lurker", false, snap({ hideFt: null })), /nowhere to hide/);
   assert.match(say("Controller"), /use hold \(hold\), on Wizard/);
-  assert.match(say("Brute", true), /You lead:/);
+  const balm = act("balm", { aims: "ally" });
+  const healer = snap({ activities: [act("sword"), balm] });
+  assert.match(say("Brute", true, healer), /count on you: Pal is badly hurt; balm \(balm\)/);
   assert.match(say("Brute", false, snap({ creatures: [] })), /Nobody to fight is in sight/);
 });
 

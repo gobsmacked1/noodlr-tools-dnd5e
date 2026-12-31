@@ -28,7 +28,7 @@ export const hinders = (a: ActivitySnap) =>
 const list = (cs: CreatureSnap[]) => cs.map((c) => c.name).join(", ");
 
 /** Advice for this turn, most important first. */
-export function advise(role: Role, leader: boolean, n: NpcSnap): string[] {
+export function advise(role: Role, support: boolean, n: NpcSnap): string[] {
   const out: string[] = [];
   const near = nearest(foes(n));
   if (!near) return ["Nobody to fight is in sight: go where the fighting is, or lie in wait."];
@@ -101,16 +101,12 @@ export function advise(role: Role, leader: boolean, n: NpcSnap): string[] {
   }
   if (many)
     out.push(`${many.label} (${many.key}) would catch ${many.area!.hits!.join(", ")} at once.`);
-  if (leader) {
+  if (support) {
     const hurt = weakest(friends(n).filter((c) => WORN[c.state]));
     const aid = n.activities.filter((a) => a.aims === "ally");
     if (aid.length && hurt)
       out.push(
-        `You lead: ${hurt.name} is ${hurt.state}; ${aid.map((a) => `${a.label} (${a.key})`).join(" or ")} would help them.`,
-      );
-    else if (friends(n).length)
-      out.push(
-        `You lead: stay within 10 ft of ${list(friends(n).slice(0, 3))} and pick the foe they should all go for.`,
+        `Your companions count on you: ${hurt.name} is ${hurt.state}; ${aid.map((a) => `${a.label} (${a.key})`).join(" or ")} would help them.`,
       );
   }
   return out;

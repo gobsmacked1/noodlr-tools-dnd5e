@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.15.0
+
+- **Hostile creatures follow a leader.** One is chosen as a fight starts: challenge rating counts most, then Intelligence and Charisma, then hit points; equals draw lots. Each round it names a foe to go for and orders its companions to attack, hold, protect, hide or fall back. Those who hear it and know the language try to obey, as far as their wits go.
+- **Orders are shouted in the creatures' own language.** With Polyglot, players whose characters do not know it see it garbled. Only lines in Common are read aloud; taunts follow the same rule.
+- **When the leader falls, the next in line takes over.** Creatures with an Intelligence of 9 or less are shaken for one round and may run.
+- The chess knight on a token's menu can make a creature lead, or never lead. Two new settings: leaders on or off, and a model of their own for their orders.
+- What was called Leader before (a creature with something to do for its allies) is now called Support.
+- An option copied from the menu with its name ("a2: Greatsword") is understood.
+
 ## 0.14.5
 
 - **A creature's role has a button of its own.** Right-click its token and click the chess knight on the left:

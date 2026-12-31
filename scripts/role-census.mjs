@@ -169,7 +169,7 @@ let leaders = 0;
 for (const m of census.mm) {
   const r = classify(factsOf(m));
   (count[r.role] ??= []).push(m.name);
-  leaders += r.leader;
+  leaders += r.support;
 }
 console.log(
   `${census.mm.length} creatures:`,
@@ -204,7 +204,7 @@ for (const n of names) {
 }
 for (const m of census.scene.filter((x) => x.type === "npc")) {
   const r = classify(factsOf(m));
-  console.log(`  scene: ${m.token} → ${r.role}${r.leader ? " + Leader" : ""}`);
+  console.log(`  scene: ${m.token} → ${r.role}${r.support ? " + Support" : ""}`);
 }
 for (const [role, list] of Object.entries(count))
   console.log(

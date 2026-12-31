@@ -10,9 +10,10 @@
 // PC by species, class and gender; it goes to public chat with the NPC as the speaker and is read
 // aloud through Noodlr (the actor's voice, else its creature type's, else the default voice).
 
-import { MODULE_ID, log } from "./constants";
+import { log } from "./constants";
 import { banterOn, npcModel } from "./settings";
-import { speakerFor } from "./social";
+import { tongueToFoes, tonguesOf } from "./leader-rules";
+import { shout } from "./speech";
 
 export const BANTER_STEP = 5;
 
@@ -86,6 +87,8 @@ export async function maybeBanter(
   if (!banterOn() || token?.disposition !== -1) return "";
   const actor = token.actor;
   if (!actor || actor.hasPlayerOwner || !knowsLanguage(actor)) return "";
+  const lang = tongueToFoes(tonguesOf(actor.system?.traits?.languages));
+  if (!lang) return "";
   const ab = actor.system?.abilities ?? {};
   const chance = banterChance(ab.int?.mod, ab.cha?.mod, ab.wis?.mod);
   if (!chance || Math.random() * 100 >= chance) return "";
@@ -120,14 +123,7 @@ export async function maybeBanter(
     return "";
   }
   if (!line) return "";
-  await ChatMessage.create({
-    content: `<p>${foundry.utils.escapeHTML(line)}</p>`,
-    speaker: speakerFor(token),
-    style: CONST.CHAT_MESSAGE_STYLES.IC,
-    // Noodlr's in-character reader skips flagged lines; this one is spoken below, once, for everyone.
-    flags: { noodlr: { banter: true }, [MODULE_ID]: { banter: { at: pc.id, chance } } },
-  });
-  api.speak?.(line, token, { shared: true });
+  await shout(token, line, lang, { banter: { at: pc.id, chance } });
   log(`${token.name} banters (${chance} %) at ${pc.name}: ${line}`);
   return line;
 }
