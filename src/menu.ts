@@ -53,10 +53,22 @@ export interface ActivitySnap {
   harm?: number;
   /** One use makes this many attacks (Eldritch Blast's beams). */
   volleys?: number;
+  /** A mark or curse on an enemy (Hunter's Mark, Hex): laid before the attacks it helps. */
+  mark?: boolean;
   /** A smite: only right after a hit with a melee weapon or fist, on whoever was hit. */
   afterHit?: boolean;
   /** An area: whom it would catch from here, best aimed (names), friends included. */
-  area?: { shape: Shape; sizeFt: number; reachFt: number; hits?: string[]; spills?: string[] };
+  area?: {
+    shape: Shape;
+    sizeFt: number;
+    reachFt: number;
+    /** How near it must stand to a foe, with nothing solid between, to be sure to catch it. */
+    fromFt?: number;
+    /** Feet to walk (around walls) to stand there; null: no way. Absent when not measured. */
+    walkFt?: number | null;
+    hits?: string[];
+    spills?: string[];
+  };
 }
 
 export interface CreatureSnap {
@@ -110,6 +122,8 @@ export interface NpcSnap {
   hideFt?: number | null;
   /** The spell it is concentrating on. */
   concentrating?: string;
+  /** Boons of its own already at work on it (Rage): not offered again. */
+  active?: string[];
   /** It starts its turn prone and stands up first. */
   stands?: boolean;
   /** Weapons on the sheet it cannot use now (a bow behind a shield, no arrows): said, or it tries. */
@@ -179,6 +193,10 @@ const standing = (c: CreatureSnap) => c.state !== "down";
 /** Whether an area can catch a foe this turn: from here, or after closing in. */
 function areaOpen(a: ActivitySnap, npc: NpcSnap, budget: number): boolean {
   if (a.area?.hits?.length) return true;
+  // By the walk, not the distance: a Hexer 30 ft from the Monk with a wall between lost its turn to a
+  // Faerie Fire that could catch nobody (2026-12-30).
+  const walk = a.area?.walkFt;
+  if (walk !== undefined) return walk !== null && walk <= budget;
   return npc.creatures.some(
     (c) => c.side === "enemy" && standing(c) && c.distanceFt <= a.area!.reachFt + budget,
   );
@@ -436,6 +454,7 @@ export function describeMenu(npc: NpcSnap): string {
     lines.push(
       `You are concentrating on ${npc.concentrating}: another concentration spell would end it.`,
     );
+  if (npc.active?.length) lines.push(`Already at work on you: ${npc.active.join(", ")}.`);
   lines.push("", "Creatures you can see (distance now):");
   for (const c of npc.creatures) {
     const looks = [
@@ -490,7 +509,7 @@ export function describeMenu(npc: NpcSnap): string {
       const now = a.area.hits?.length
         ? `would catch ${a.area.hits.join(", ")}${a.area.spills?.length ? `, but also your allies ${a.area.spills.join(", ")}` : ""}`
         : areaOpen(a, npc, npc.speedFt)
-          ? "catches nobody from here, but you can walk close enough"
+          ? `catches nobody from here, but you can walk close enough${a.area.walkFt ? ` (${a.area.walkFt} ft)` : ""}`
           : "nobody in reach this turn";
       return `${head} — ${what} — ${now}`;
     }

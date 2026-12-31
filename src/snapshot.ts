@@ -34,6 +34,8 @@ export interface Snapshot {
   tactics: string;
   tier: Tier;
   nature: Nature;
+  /** The same creature read afresh, from where it stands now. */
+  again: () => Snapshot | null;
 }
 
 /** The creature's tier and nature, from its sheet (dnd5e paths, omitted when absent). */
@@ -170,6 +172,26 @@ export function aimArea(token: any, activity: any, others: any[]): Aimed | null 
     area: read,
     hits: best.hits.map((id) => byId.get(id) ?? token).filter(Boolean),
   };
+}
+
+/**
+ * The foe an area could be brought to bear on with the shortest walk, and that walk in feet: within
+ * `fromFt` of it with nothing solid between. Null when there is no such place.
+ */
+export function walkForArea(
+  ground: NonNullable<ReturnType<typeof groundOf>>,
+  token: any,
+  fromFt: number,
+  others: any[],
+): { foe: any; feet: number } | null {
+  let best: { foe: any; feet: number } | null = null;
+  for (const foe of others) {
+    if (!(Number(foe.disposition) * Number(token.disposition) < 0)) continue;
+    if (!(Number(foe.actor?.system?.attributes?.hp?.value) > 0)) continue;
+    const feet = feetToStrike(ground, foe, fromFt, true);
+    if (feet !== null && (!best || feet < best.feet)) best = { foe, feet };
+  }
+  return best;
 }
 
 /** The Foundry token of the creature an effect comes from ("frightened of", "charmed by"). */
@@ -340,7 +362,11 @@ export function snapshot(
   for (const { snap, activity } of sheet.options) {
     if (!snap.area) continue;
     const aimed = aimArea(token, activity, docs);
-    if (!aimed) continue;
+    if (!aimed) {
+      if (ground)
+        snap.area.walkFt = walkForArea(ground, token, snap.area.fromFt ?? 5, docs)?.feet ?? null;
+      continue;
+    }
     const named = (enemy: boolean) =>
       aimed.hits
         .filter((t) => Number(t.disposition) * Number(mine) < 0 === enemy)
@@ -374,6 +400,7 @@ export function snapshot(
     bonusMoves: sheet.bonusMoves,
     hideFt: hideFt === null ? null : hideFt,
     concentrating: spell || undefined,
+    active: sheet.active.length ? sheet.active : undefined,
     stands: prone || undefined,
     unusable: sheet.unusable,
     creatures: creatureSnaps,
@@ -396,5 +423,6 @@ export function snapshot(
     tactics: advise(role, leader, npc).join(" "),
     tier,
     nature,
+    again: () => snapshot(combatant, perceives, opts),
   };
 }

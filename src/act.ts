@@ -3,12 +3,19 @@
 // on its player's, by the same rules (2024): it stands up before it fights, spends one turn's movement
 // before, between and after its attacks, hides only where nobody sees it.
 
-import { aimArea, totalCover, type Aimed, type Snapshot } from "./snapshot";
+import { aimArea, totalCover, walkForArea, type Aimed, type Snapshot } from "./snapshot";
 import { MODULE_ID, log, warn } from "./constants";
 import { helpAgainst } from "./effects";
 import { gapFt } from "./help";
-import type { Choice, Use } from "./menu";
-import { isUnseen, walkAway, walkToCover, walkToStrike } from "./party/battle";
+import { fallbackChoice, type Choice, type Use } from "./menu";
+import {
+  feetToStrike,
+  groundOf,
+  isUnseen,
+  walkAway,
+  walkToCover,
+  walkToStrike,
+} from "./party/battle";
 import { nearestFree, stands } from "./reach";
 import { HIDE_DC } from "./rules";
 
@@ -106,6 +113,10 @@ interface Turn {
   left: number;
   /** Whom its last melee weapon attack hit: what a smite is cast on. */
   hit?: any;
+  /** Something was used: the action (or bonus action) being taken is spent. */
+  spent?: boolean;
+  /** What Midi QoL would not allow this turn (labels): not tried again. */
+  refused?: Set<string>;
 }
 
 /** Hide: out of every enemy's sight first, then Stealth against DC 15. Returns whether it is hidden. */
@@ -186,13 +197,53 @@ export async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): 
         });
       });
   }
-  // A boon for itself comes before the blows it is meant to help (Rage, Steady Aim, Innate Sorcery).
+  // A boon for itself comes before the blows it is meant to help (Rage, Steady Aim, Innate Sorcery), and
+  // so does a mark on the enemy (Hunter's Mark, Hex).
   const boon = c.bonus ? snap.options.get(c.bonus.use)?.snap : undefined;
-  const early = Boolean(boon && boon.aims === "ally" && !boon.targeted && boon.timing === "bonus");
+  const early = Boolean(
+    boon?.timing === "bonus" && (boon.mark || (boon.aims === "ally" && !boon.targeted)),
+  );
   if (early) await step("its bonus action", () => act(c.bonus!, t));
+  t.spent = false;
   await step("its action", () => act(c.action, t));
-  if (c.bonus && !first && !early) await step("its bonus action", () => act(c.bonus!, t));
+  // What it chose came to nothing (nobody caught, out of reach, refused): the action is still there.
+  const other = main && !t.spent && !signal.aborted;
+  if (other) await step("another action", () => instead(t, c));
+  const second = c.bonus ? snap.options.get(c.bonus.use)?.snap : undefined;
+  // The extra attack of a second Light weapon belongs to the attack it did not make.
+  if (c.bonus && !first && !early && !(other && second?.offhand))
+    await step("its bonus action", () => act(c.bonus!, t));
   if (c.move?.when === "after") await step("moving", () => go(c.move!));
+}
+
+/**
+ * The careful default from where it stands now, with the movement it has left, when its own choice came
+ * to nothing before anything was used. A turn used to end there, with the creature standing about.
+ */
+async function instead(t: Turn, c: Choice): Promise<void> {
+  const fresh = t.snap.again();
+  if (!fresh) return;
+  // One spell slot a turn (2024): none for the action when the bonus action takes it.
+  const slot = Boolean(c.bonus && t.snap.options.get(c.bonus.use)?.snap.slot);
+  fresh.npc.activities = fresh.npc.activities.filter(
+    (a) => !t.refused?.has(a.label) && !(slot && a.slot),
+  );
+  const speed = fresh.npc.speedFt;
+  fresh.npc.speedFt = Math.max(0, t.left);
+  const plan = fallbackChoice(fresh.npc);
+  log(
+    `${fresh.npc.name}: its choice came to nothing; ${plan.action.attacks?.[0]?.use ?? plan.action.use}${plan.move?.toward ? ` toward ${plan.move.toward}` : ""} instead`,
+  );
+  const now: Turn = { snap: fresh, signal: t.signal, left: t.left };
+  if (plan.action.use === "dash") now.left += speed;
+  if (plan.move) {
+    const key = plan.action.attacks?.[0]?.use ?? plan.action.use;
+    const o = fresh.options.get(key)?.snap;
+    now.left -= await move(fresh, plan.move, now.left, o?.rangeFt ?? 5, o?.melee ?? true);
+  }
+  await act(plan.action, now);
+  t.left = now.left;
+  t.hit = now.hit;
 }
 
 async function act(u: Use, t: Turn): Promise<void> {
@@ -228,7 +279,10 @@ async function act(u: Use, t: Turn): Promise<void> {
 async function closeOn(t: Turn, target: any, rangeFt: number, melee: boolean): Promise<boolean> {
   const { token } = t.snap;
   if (gapFt(token, target) <= rangeFt) return true;
-  if (t.left < 5) return false;
+  // Out of reach for this turn: it keeps its movement for whatever it does instead.
+  const ground = groundOf(token);
+  const need = ground ? feetToStrike(ground, target, rangeFt, melee) : null;
+  if (need === null || need > t.left) return false;
   t.left -= await walkToStrike(token, target, { rangeFt, melee, speedFt: t.left });
   return gapFt(token, target) <= rangeFt;
 }
@@ -260,9 +314,18 @@ async function useOnce(u: Use, t: Turn, paid: boolean): Promise<boolean> {
   } else if (o.area) {
     const others = [...snap.creatures.values()].filter((x) => x !== snap.token);
     aimed = aimArea(snap.token, activity, others);
-    const near = foesOf(snap.token).find((f) => others.includes(f));
-    if (!aimed && near && (await closeOn(t, near, Math.max(5, o.area.reachFt - 5), false)))
+    // Nobody caught from here: walk to where a foe is in range with nothing solid between, if it can.
+    const fromFt = o.area.fromFt ?? 5;
+    const ground = aimed ? null : groundOf(snap.token);
+    const near = ground ? walkForArea(ground, snap.token, fromFt, others) : null;
+    if (near && near.feet > 0 && near.feet <= t.left) {
+      t.left -= await walkToStrike(snap.token, near.foe, {
+        rangeFt: fromFt,
+        melee: true,
+        speedFt: t.left,
+      });
       aimed = aimArea(snap.token, activity, others);
+    }
     if (!aimed) {
       log(`${snap.npc.name}: ${o.label} would catch nobody; keeps it`);
       return false;
@@ -333,6 +396,8 @@ async function useOnce(u: Use, t: Turn, paid: boolean): Promise<boolean> {
   else if (!done)
     warn(`${snap.npc.name}: Midi QoL refused ${o.label} on ${on} (no workflow started)${why}`);
   else if (aimed) log(`${snap.npc.name}: ${o.label} catches ${on}`);
+  if (done) t.spent = true;
+  else (t.refused ??= new Set()).add(o.label);
   if (!done || done === "late") return false;
   // Midi says whom the blow hit; a smite follows only a hit.
   if (o.weapon && o.melee) {

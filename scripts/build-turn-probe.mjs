@@ -1,5 +1,5 @@
 // Writes a playtest probe that tries the turn engine in Foundry without installing it:
-//   node scripts/build-turn-probe.mjs <out.js> areas|moves|menus [creature, creature…]
+//   node scripts/build-turn-probe.mjs <out.js> areas|moves|heroes|second|menus [creature, creature…]
 //
 // On a scene of its own (user, 2026-12-23: test creatures had been placed beside the party), which is
 // never activated: only this client looks at it. Everyone on it is a throwaway copy out of the Monster
@@ -7,6 +7,7 @@
 // chat; a probe that was cut off is cleaned up by the next one, by name.
 //   areas — a Mage's Fireball and Arcane Bursts, a Young Red Dragon's breath: whom they hurt, what is spent
 //   moves — a goblin stands up, disengages, hides behind the wall; not in the open
+//   second — Rage and Hunter's Mark are not offered twice; a blow whose target has gone finds another
 //   menus — what the level 5 heroes (or the creatures named) are offered
 
 import { build } from "esbuild";
@@ -359,6 +360,55 @@ async function probe(NoodlrTurn, PART, NAMES) {
       await go(druid, foes[3], "Druid", (s, foe) => ({
         action: { use: key(s, /^Thorn Whip/), targets: [foe] },
       }));
+    }
+
+    // What a turn does when its choice comes to nothing, and boons and marks that are at work already.
+    if (PART === "second") {
+      const copy = (n, i, j) => bring("", n, i, j, 1, game.actors.getName(n).toObject());
+      const barbarian = await copy("PT Barbarian", 12, 9);
+      const ranger = await copy("PT Ranger", 5, 14);
+      const ogre = await bring("mm", "Ogre", 13, 9, -1);
+      const other = await bring("mm", "Ogre", 12, 14, -1);
+      await fight([barbarian, ranger, ogre, other]);
+      const name = (s, t) => [...s.creatures].find(([, d]) => d.id === t.id)[0];
+      const has = (t, re) => read(t).npc.activities.some((a) => re.test(a.label));
+      const effects = (t) => t.actor.effects.map((e) => e.name).join(", ") || "none";
+      await play(
+        barbarian,
+        (s) => ({
+          action: { use: key(s, /^Greataxe/), targets: [name(s, ogre)] },
+          bonus: { use: key(s, /^Rage/) },
+        }),
+        "Rage and strike",
+        [ogre, other],
+      );
+      log.push(
+        `   effects ${effects(barbarian)}; Rage offered again: ${has(barbarian, /^Rage/)}; said active: ${read(barbarian).npc.active}`,
+      );
+      await play(
+        ranger,
+        (s) => ({
+          action: { use: key(s, /^Longbow/), targets: [name(s, other)] },
+          bonus: { use: key(s, /^Hunter's Mark/), targets: [name(s, other)] },
+        }),
+        "Hunter's Mark and shoot",
+        [ogre, other],
+      );
+      log.push(
+        `   ranger concentrates on ${[...(ranger.actor.concentration?.items ?? [])].map((i) => i.name)}; ogre: ${effects(other)}; offered again: ${has(ranger, /^Hunter/)}`,
+      );
+      // Its foe is gone between the choice and the blow: the other one is in reach.
+      await play(
+        barbarian,
+        (s) => {
+          const raw = { action: { use: key(s, /^Greataxe/), targets: [name(s, ogre)] } };
+          ogre.updateSource({ x: 36 * g, y: 26 * g });
+          return raw;
+        },
+        "strike at a foe that has gone",
+        [ogre, other],
+      );
+      log.push(`   barbarian at ${barbarian._source.x / g},${barbarian._source.y / g}`);
     }
 
     if (PART === "menus") {

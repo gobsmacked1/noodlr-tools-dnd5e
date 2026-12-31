@@ -126,6 +126,8 @@ function label(b: HTMLButtonElement): string {
   return (b.textContent ?? "").replace(/\s+/g, " ").trim() || b.dataset.action || b.name || "?";
 }
 
+const isRemoveSelected = (b: HTMLButtonElement): boolean => b.dataset.action === "removeSelected";
+
 /**
  * Any other dialog on the bot while it runs the table: nobody sees it. A roll configuration dialog
  * gets its default button, as a GM would press it; anything else is logged (class, title, buttons,
@@ -155,6 +157,13 @@ function onBotDialog(app: any): void {
         list.at(-1);
       log(`unattended: ${name} "${title}" → ${pick ? label(pick) : "no button"}`);
       pick?.click();
+      return;
+    }
+    // DDB Importer offers to clear away the areas of spells that have ended, all ticked: its default.
+    const tidy = name === "RegionExpiryDialog" && list.find(isRemoveSelected);
+    if (tidy) {
+      log(`unattended: ${name} "${title}" → ${label(tidy)}`);
+      tidy.click();
       return;
     }
     // "Goblin Hexer | Opportunity Attack" [Pause / Yes / No]: an automation asks its owner.

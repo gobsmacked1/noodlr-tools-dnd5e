@@ -28,6 +28,8 @@ export interface Sheet {
   multiText: string | null;
   bonusMoves: CommonAction[];
   unusable: string[];
+  /** Its own boons at work already (alreadyOn), left out of the options. */
+  active: string[];
   facts: RoleFacts;
 }
 
@@ -244,6 +246,16 @@ export function areaOf(
   return { shape, size, width: Number(t?.width) || 5, range };
 }
 
+/**
+ * Marks and curses laid on an enemy: neither a blow nor a save, so by their data alone they read as boons
+ * for a friend, and a Ranger's Hunter's Mark was refused on the goblin it was meant for (2026-12-30).
+ */
+const MARKS = /^(hunter['’]s mark|hex|vow of enmity|hexblade['’]s curse|slayer['’]s prey)\b/i;
+
+/** The actor is concentrating on this very spell. */
+const concentratesOn = (actor: any, item: any): boolean =>
+  [...(actor?.concentration?.items ?? [])].some((i: any) => i === item || i?.name === item.name);
+
 /** Things with no place in a fight, whatever their activity says. */
 const IDLE =
   /^(light|dancing lights|message|mending|prestidigitation|druidcraft|thaumaturgy|elementalism|guidance|resistance|minor illusion|mage hand|friends|detect |identify|comprehend|tongues|disguise|alter self|enhance ability|speak with|locate|find |oil|stonecunning|tremorsense|arcane recovery|ritual|memorize|scholar|create or destroy|purify|gentle repose|divine order|tinderbox|torch|rope)/i;
@@ -260,6 +272,22 @@ export function isForFights(item: any, a: any): boolean {
   if (["tool", "loot", "container", "equipment"].includes(item.type)) return false;
   return (
     item.type !== "consumable" || ["potion", "scroll", "wand"].includes(item.system?.type?.value)
+  );
+}
+
+/**
+ * Whether a boon is at work on its owner already: an effect it made, or one by the same name as an effect
+ * it gives. The Barbarian spent a Rage on each of three rounds running (2026-12-30).
+ */
+export function alreadyOn(actor: any, a: any): boolean {
+  const gives = new Set((a?.effects ?? []).map((e: any) => e.effect?.name).filter(Boolean));
+  const from = [a?.uuid, a?.item?.uuid].filter(Boolean);
+  return [...(actor?.effects ?? [])].some(
+    (e: any) =>
+      !e.disabled &&
+      !e.transfer &&
+      !e.duration?.expired &&
+      (gives.has(e.name) || from.includes(e.origin)),
   );
 }
 
@@ -303,6 +331,7 @@ export function readSheet(
   });
   const options: SheetOption[] = [];
   const unusable = new Set<string>();
+  const active = new Set<string>();
   const bonusMoves = new Set<CommonAction>();
   let multi: Multi | null = null;
   let multiText: string | null = null;
@@ -414,6 +443,17 @@ export function readSheet(
           (harmful && !affects && range !== null));
       // It hurts, but no creature in particular (Heat Metal wants a metal object): nothing to choose.
       if (harmful && !area && !targeted) continue;
+      const mark = a.type === "utility" && targeted && MARKS.test(item.name);
+      // Moving a mark waits for the marked one to fall: the system does not say when that is.
+      if (mark && /^move\b/i.test(String(a.name))) continue;
+      if (
+        mark
+          ? concentratesOn(actor, item)
+          : a.type === "utility" && !targeted && alreadyOn(actor, a)
+      ) {
+        active.add(item.name);
+        continue;
+      }
       const volleys = a.type === "attack" ? volleysOf(item, actor) : 1;
       const level = item.type === "spell" ? Number(item.system.level) || 0 : null;
       const label =
@@ -432,7 +472,8 @@ export function readSheet(
         targeted,
         maxTargets: targeted ? Number(a.target?.affects?.count) || 1 : 0,
         // What neither hurts nor calls for a save is a boon: not for foes (Invisibility was).
-        aims: forAllies || !harmful ? "ally" : "enemy",
+        aims: (forAllies || !harmful) && !mark ? "ally" : "enemy",
+        mark: mark || undefined,
         note:
           harmful || a.type === "heal"
             ? effectNote(a, harm)
@@ -457,6 +498,7 @@ export function readSheet(
               shape: area.shape,
               sizeFt: area.size,
               reachFt: area.range ? area.range + area.size : area.size,
+              fromFt: area.range || area.size,
             }
           : undefined,
       };
@@ -540,6 +582,7 @@ export function readSheet(
     multiText,
     bonusMoves: [...bonusMoves],
     unusable: [...unusable],
+    active: [...active],
     facts,
   };
 }

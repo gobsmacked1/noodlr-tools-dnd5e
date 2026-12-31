@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.1
+
+- **No more lost turns.** When what a creature chose comes to nothing (an area that would catch nobody, a
+  foe out of reach, a use Midi QoL refuses), it does something else with its action.
+- An area spell is offered after a walk only when there is a way to walk there, walls and all.
+- Rage and other boons are not offered again while they are at work.
+- Hunter's Mark, Hex and other marks are aimed at enemies, and laid before the attacks they help.
+- With no Gamemaster at the table, DDB Importer's "Expired Templates" question is answered, and the areas
+  of spells that have ended are cleared away.
+
 ## 0.14.0
 
 Creatures fight by the 2024 rules, and in a role you can see.

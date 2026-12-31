@@ -270,6 +270,94 @@ test("a casting makes all its beams; Produce Flame is hurled as an action; Thorn
   assert.equal(flame.timing, "action");
 });
 
+test("an area is open by the walk to it, not by the distance", () => {
+  const at = (walkFt: number | null): NpcSnap => ({
+    ...boss,
+    creatures: [foe("PT Monk", 30)],
+    activities: [
+      act("f1", "Faerie Fire", {
+        weapon: undefined,
+        melee: false,
+        targeted: false,
+        rangeFt: null,
+        area: { shape: "cube", sizeFt: 20, reachFt: 80, fromFt: 60, walkFt, hits: [] },
+      }),
+    ],
+  });
+  const cast = { action: { use: "f1" } };
+  assert.equal(validateChoice(cast, at(20)).action.use, "f1");
+  assert.match(describeMenu(at(20)), /you can walk close enough \(20 ft\)/);
+  for (const walk of [45, null]) {
+    assert.throws(() => validateChoice(cast, at(walk)), /catch nobody/, "30 ft off, behind a wall");
+    assert.match(describeMenu(at(walk)), /nobody in reach this turn/);
+  }
+});
+
+test("a boon already at work is not offered again; an ended or passive one is no bar", () => {
+  const rage = {
+    uuid: "Actor.b.Item.r.Activity.x",
+    type: "utility",
+    name: "Rage",
+    activation: { type: "bonus" },
+    range: { units: "self" },
+    target: { affects: { type: "self" } },
+    effects: [{ effect: { name: "Raging", statuses: new Set() } }],
+  };
+  const item = {
+    id: "r",
+    uuid: "Actor.b.Item.r",
+    name: "Rage",
+    type: "feat",
+    system: { activities: [rage] },
+  };
+  (rage as any).item = item;
+  const read = (...effects: object[]) => readSheet({ ...hero(5), items: [item], effects });
+  assert.equal(read().options.length, 1);
+  assert.equal(read({ name: "Raging" }).options.length, 0);
+  assert.deepEqual(read({ name: "Rage!", origin: rage.uuid }).active, ["Rage"]);
+  for (const over of [{ disabled: true }, { transfer: true }, { duration: { expired: true } }])
+    assert.equal(read({ name: "Raging", ...over }).options.length, 1);
+  assert.match(describeMenu({ ...boss, active: ["Rage"] }), /Already at work on you: Rage\./);
+});
+
+test("a mark or curse is for an enemy, and not laid again while it holds", () => {
+  const cast = (name: string, activity = "Midi Use") => {
+    const item: any = {
+      id: name,
+      name,
+      type: "spell",
+      system: { level: 1, method: "spell", prepared: 1, activities: [] },
+    };
+    item.system.activities = [
+      {
+        uuid: `${name}.${activity}`,
+        type: "utility",
+        name: activity,
+        item,
+        activation: { type: "bonus" },
+        range: { value: 90, units: "ft" },
+        target: { affects: { type: "creature", count: 1 } },
+        effects: [{ effect: { name: "Marked", statuses: new Set() } }],
+      },
+    ];
+    return item;
+  };
+  const ranger = (items: any[], more = {}) => {
+    const actor = hero(5);
+    actor.system.spells = { spell1: { value: 4, max: 4 } };
+    for (const i of items) for (const a of i.system.activities) a.actor = actor;
+    return readSheet({ ...actor, items, ...more });
+  };
+  for (const name of ["Hunter's Mark", "Hunter’s Mark", "Hex", "Vow of Enmity"])
+    assert.equal(ranger([cast(name)]).options[0].snap.aims, "enemy", name);
+  assert.equal(ranger([cast("Heroism")]).options[0].snap.aims, "ally");
+  assert.equal(ranger([cast("Hunter's Mark", "Move Hunter's Mark")]).options.length, 0);
+  const hex = cast("Hex");
+  const held = ranger([hex], { concentration: { items: new Set([hex]) } });
+  assert.equal(held.options.length, 0);
+  assert.deepEqual(held.active, ["Hex"]);
+});
+
 test("standing up, concentration and speed 0 are said", () => {
   assert.match(
     describeMenu({ ...boss, speedFt: 15, stands: true }),
