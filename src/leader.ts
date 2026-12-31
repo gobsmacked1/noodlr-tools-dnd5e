@@ -23,7 +23,7 @@ import type { Choice } from "./menu";
 import { neverYields } from "./morale";
 import { parseReply } from "./prompt";
 import { ROLE_SUMMARY } from "./roles";
-import { leaderModel, leadersOn, npcTurnsOn } from "./settings";
+import { POLLYS_MODEL, leadersOn, npcModel, npcTurnsOn } from "./settings";
 import { readSheet } from "./sheet";
 import { healthState, natureOf, roleOf, snapshot, type Snapshot } from "./snapshot";
 import { shout } from "./speech";
@@ -197,7 +197,8 @@ async function plot(combat: any, combatant: any): Promise<Plotted | null> {
     let text = "";
     try {
       text = await api.llm.complete({
-        model: leaderModel(),
+        // A leader thinks with Polly's model (user, 2026-12-31); if that is slow or slips, the fast one.
+        model: attempt ? npcModel() : POLLYS_MODEL,
         messages,
         maxTokens: 2000,
         temperature: 0.8,
@@ -210,7 +211,9 @@ async function plot(combat: any, combatant: any): Promise<Plotted | null> {
         [...band.keys()],
         snap.npc.name,
       );
-      log(`${leader.name}: orders ready in ${Date.now() - started} ms`);
+      log(
+        `${leader.name}: orders ready in ${Date.now() - started} ms (${attempt ? "the NPC model" : "Polly's model"})`,
+      );
       const idOf = (n: string | null) => {
         if (!n) return null;
         const t = band.get(n) ?? snap.creatures.get(n) ?? (n === snap.npc.name ? leader : null);
@@ -323,8 +326,8 @@ export async function underCommand(
   combat: any,
   combatant: any,
   snap: Snapshot,
-): Promise<{ text: string; shaken: boolean; news: string | null; spoke: boolean }> {
-  const none = { text: "", shaken: false, news: null, spoke: false };
+): Promise<{ text: string; shaken: boolean; news: string | null; leads: boolean; spoke: boolean }> {
+  const none = { text: "", shaken: false, news: null, leads: false, spoke: false };
   const token = combatant.token;
   if (Number(token?.disposition) !== -1) return none;
   const lead = leaderOf(combat);
@@ -334,13 +337,14 @@ export async function underCommand(
   const shaken = c.shaken.delete(String(token.id));
   if (lead?.token.id === token.id) {
     const text = await command(combat, combatant, snap);
-    return { text, shaken, news, spoke: Boolean(text) };
+    return { text, shaken, news, leads: true, spoke: Boolean(text) };
   }
   if (shaken)
     return {
       text: "Your leader has just fallen before your eyes. You are shaken: nobody tells you what to do, and running away looks good to you.",
       shaken,
       news,
+      leads: false,
       spoke: false,
     };
   const o = lead ? orderFor(combat, token) : null;
@@ -352,6 +356,7 @@ export async function underCommand(
     text: `Your leader, ${lead!.token.name}, has shouted an order to you: ${orderWords(o.stance, whom)}. Do it if you can this turn, in the way you fight, as far as your wits and courage go; what cannot be done or is plain folly you may ignore.`,
     shaken,
     news,
+    leads: false,
     spoke: false,
   };
 }

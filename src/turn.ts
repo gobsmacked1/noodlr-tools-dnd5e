@@ -25,7 +25,7 @@ import { NPC_SYSTEM, npcTurnPrompt, parseReply } from "./prompt";
 import { wallBetween } from "./reach";
 import { obedience, underCommand } from "./leader";
 import { noteTurn, tellNews } from "./rolecard";
-import { moraleOn, npcModel, npcTurnsOn } from "./settings";
+import { POLLYS_MODEL, moraleOn, npcModel, npcTurnsOn } from "./settings";
 import { natureOf, snapshot, type Snapshot } from "./snapshot";
 import { HELD, speedOf, tierInfo } from "./tiers";
 
@@ -163,9 +163,9 @@ export async function takeTurn(
       "turn",
     ).catch(() => undefined);
   let choice: Choice;
-  let source = "model";
+  let source: string;
   try {
-    choice = await decide(snap, context, api, ctx.signal);
+    ({ choice, source } = await decide(snap, context, api, ctx.signal, led.leads));
   } catch (err) {
     if (ctx.signal.aborted) return false;
     warn(
@@ -243,7 +243,8 @@ async function decide(
   context: { lore: string; mind: string; knowledge: string; orders: string },
   api: any,
   signal: AbortSignal,
-): Promise<Choice> {
+  leads: boolean,
+): Promise<{ choice: Choice; source: string }> {
   const messages: { role: "system" | "user" | "assistant"; content: string }[] = [
     { role: "system", content: NPC_SYSTEM },
     {
@@ -273,7 +274,8 @@ async function decide(
     let text: string;
     try {
       text = await api.llm.complete({
-        model: npcModel(),
+        // A leader thinks with Polly's model; asked again, with the fast one: its turn does not wait.
+        model: leads && !attempt ? POLLYS_MODEL : npcModel(),
         messages,
         // Reasoning counts against this on some providers: 500 cut 6 of 33 replies short once the
         // prompt carried the tier, rules and foes.
@@ -298,7 +300,8 @@ async function decide(
     let raw: any = null;
     try {
       raw = parseReply(text);
-      return validateChoice(raw, snap.npc);
+      const choice = validateChoice(raw, snap.npc);
+      return { choice, source: leads && !attempt ? "Polly's model" : "model" };
     } catch (err) {
       problem = (err as Error).message;
       spare = withoutBonus(raw, snap.npc) ?? spare;
@@ -311,7 +314,7 @@ async function decide(
   }
   if (spare) {
     log(`${snap.npc.name}: keeps its action without the bonus action (${problem})`);
-    return spare;
+    return { choice: spare, source: "model" };
   }
   throw new Error(problem);
 }
