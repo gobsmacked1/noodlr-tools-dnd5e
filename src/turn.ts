@@ -10,7 +10,14 @@ import { advise, inRole } from "./doctrine";
 import { gapFt } from "./help";
 import { knowledgeFor, knowledgeParagraph, knowledgeWithin } from "./knowledge";
 import { loreFor, loreParagraph, loreWithin } from "./lore";
-import { describeMenu, fallbackChoice, validateChoice, type Choice, type Use } from "./menu";
+import {
+  describeMenu,
+  fallbackChoice,
+  validateChoice,
+  withoutBonus,
+  type Choice,
+  type Use,
+} from "./menu";
 import { runOutcome } from "./outcomes";
 import { canGetAway, canReachAny, runForEdge, walkAway } from "./party/battle";
 import { NPC_SYSTEM, npcTurnPrompt, parseReply } from "./prompt";
@@ -235,6 +242,8 @@ async function decide(
   let problem = "";
   // An empty reply has spent its tokens on thinking: the second time it answers without.
   let think = true;
+  // A refused turn that is sound without its bonus action: played if the second answer is no better.
+  let spare: Choice | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (problem) {
       if (until - Date.now() < RETRY_MIN_MS) break;
@@ -268,16 +277,23 @@ async function decide(
     }
     if (!text.trim()) think = false;
     if (text.trim()) messages.push({ role: "assistant", content: text });
+    let raw: any = null;
     try {
-      return validateChoice(parseReply(text), snap.npc);
+      raw = parseReply(text);
+      return validateChoice(raw, snap.npc);
     } catch (err) {
       problem = (err as Error).message;
+      spare = withoutBonus(raw, snap.npc) ?? spare;
       // What it said, when it was no answer at all: an empty or cut-off reply looks alike from outside.
       const tail = /JSON/.test(problem)
         ? ` (${text.length} characters, ends "${text.slice(-60).replace(/\s+/g, " ")}")`
         : "";
       log(`${snap.npc.name}: asked again: ${problem}${tail}`);
     }
+  }
+  if (spare) {
+    log(`${snap.npc.name}: keeps its action without the bonus action (${problem})`);
+    return spare;
   }
   throw new Error(problem);
 }
@@ -345,6 +361,8 @@ async function fleeTurn(doc: any, signal: AbortSignal): Promise<boolean> {
 // --- a character's turn, for the playtest's emulated players (on the owner's client) ---------------
 
 const reading = new Map<string, Snapshot>();
+/** By token: a refused reply of this turn that is sound without its bonus action. */
+const spares = new Map<string, Choice>();
 
 export interface TurnView {
   name: string;
@@ -376,6 +394,7 @@ export async function readTurn(
   // Help is a player's own request to the game master (help.ts), not part of this menu.
   snap.npc.canHelp = false;
   reading.set(tokenId, snap);
+  spares.delete(tokenId);
   const hp = combatant.actor.system?.attributes?.hp ?? {};
   return {
     name: combatant.token.name,
@@ -390,26 +409,38 @@ export async function readTurn(
 
 /**
  * Play what was chosen from the last `readTurn`: a model's reply in the menu's own form, or null for the
- * careful default. An unusable reply is an `error` the model can be told; nothing has happened then.
+ * careful default (or, `kept`, an earlier reply without the bonus action that spoiled it). An unusable
+ * reply is an `error` the model can be told; nothing has happened then.
  */
 export async function playTurn(
   tokenId: string,
   reply: string | null,
-): Promise<{ error: string } | { did: string; keys: string; inRole: boolean | null }> {
+): Promise<
+  { error: string } | { did: string; keys: string; inRole: boolean | null; kept: boolean }
+> {
   const snap = reading.get(tokenId);
   if (!snap) return { error: "read the turn first" };
+  const spare = reply === null ? spares.get(tokenId) : undefined;
   let choice: Choice;
+  let raw: any = null;
   try {
-    choice =
-      reply === null ? fallbackChoice(snap.npc) : validateChoice(parseReply(reply), snap.npc);
+    if (reply === null) choice = spare ?? fallbackChoice(snap.npc);
+    else {
+      raw = parseReply(reply);
+      choice = validateChoice(raw, snap.npc);
+    }
   } catch (err) {
+    const sound = withoutBonus(raw, snap.npc);
+    if (sound) spares.set(tokenId, sound);
     return { error: (err as Error).message };
   }
   reading.delete(tokenId);
+  spares.delete(tokenId);
   await carryOut(choice, snap, AbortSignal.timeout(100_000));
   return {
     did: inWords(choice, snap),
     keys: summarize(choice),
     inRole: inRole(snap.role, snap.npc, choice),
+    kept: Boolean(spare),
   };
 }

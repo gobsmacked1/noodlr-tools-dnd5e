@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.4
+
+- A creature or character next to its target but with a wall between walks round to it first. A healing
+  potion used to be refused there.
+- A turn whose bonus action is not allowed (a second spell slot, a target too far away) keeps its action
+  instead of falling to the careful default.
+
 ## 0.14.3
 
 - A character with two of the same weapon no longer has two options under one key: its choices were refused

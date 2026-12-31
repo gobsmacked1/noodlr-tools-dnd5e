@@ -107,11 +107,11 @@ function centre(doc: any): { x: number; y: number } {
   return { x: t.x + ((Number(t.width) || 1) * g) / 2, y: t.y + ((Number(t.height) || 1) * g) / 2 };
 }
 
-/** A wall of any kind that blocks walking from one token to the other. */
-export function wallBetween(a: any, b: any): boolean {
-  const backend = (CONFIG as any).Canvas?.polygonBackends?.move;
+/** A wall of any kind that blocks walking (or, with "sight", seeing) from one token to the other. */
+export function wallBetween(a: any, b: any, type: "move" | "sight" = "move"): boolean {
+  const backend = (CONFIG as any).Canvas?.polygonBackends?.[type];
   if (!backend?.testCollision) return false;
-  return Boolean(backend.testCollision(centre(a), centre(b), { type: "move", mode: "any" }));
+  return Boolean(backend.testCollision(centre(a), centre(b), { type, mode: "any" }));
 }
 
 /**

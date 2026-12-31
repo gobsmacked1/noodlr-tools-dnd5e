@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { describeMenu, fallbackChoice, validateChoice, type NpcSnap } from "../src/menu";
+import {
+  describeMenu,
+  fallbackChoice,
+  validateChoice,
+  withoutBonus,
+  type NpcSnap,
+} from "../src/menu";
 
 const boss: NpcSnap = {
   name: "Goblin Boss",
@@ -92,6 +98,40 @@ test("out of reach, wrong side, wrong timing and unknown options are refused wit
     () => validateChoice({ action: { use: "a2", targets: ["Dragon"] } }, boss),
     /not a creature you can see/,
   );
+});
+
+test("a turn spoiled only by its bonus action is kept without it", () => {
+  const heal = { ...boss.activities[1], label: "Cure Wounds", slot: true, aims: "ally" as const };
+  const mark = {
+    ...boss.activities[1],
+    key: "a4",
+    label: "Hunter's Mark",
+    timing: "bonus" as const,
+    rangeFt: 30,
+    slot: true,
+  };
+  const ranger = { ...boss, activities: [boss.activities[0], heal, mark] };
+  const twoSlots = {
+    action: { use: "a2", targets: ["Goblin"] },
+    bonus: { use: "a4", targets: ["PT Fighter"] },
+  };
+  assert.throws(() => validateChoice(twoSlots, ranger), /only one spell a turn/);
+  const kept = withoutBonus(twoSlots, ranger);
+  assert.deepEqual(kept?.action, { use: "a2", targets: ["Goblin"] });
+  assert.equal(kept?.bonus, null);
+
+  const farMark = {
+    action: { use: "a1", targets: ["PT Fighter"] },
+    bonus: { use: "a4", targets: ["PT Wizard"] },
+  };
+  assert.throws(() => validateChoice(farMark, ranger), /out of reach/);
+  assert.equal(withoutBonus(farMark, ranger)?.action.use, "a1");
+
+  // The action itself is at fault, there is none, or there was no reply: nothing to keep.
+  const farBlow = { ...farMark, action: { use: "a1", targets: ["PT Wizard"] } };
+  assert.equal(withoutBonus(farBlow, ranger), null);
+  assert.equal(withoutBonus({ bonus: farMark.bonus }, ranger), null);
+  assert.equal(withoutBonus(null, ranger), null);
 });
 
 test("a creature seen through a window can be shot but not reached in melee", () => {

@@ -403,6 +403,22 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
 }
 
 /**
+ * What is left of a refused reply when only its bonus action was at fault: the same turn without it, or
+ * null. A Ranger twice lost a good action to a bonus action the rules did not allow (2026-12-31).
+ */
+export function withoutBonus(raw: any, npc: NpcSnap): Choice | null {
+  const use = String(raw?.action?.use ?? "")
+    .trim()
+    .toLowerCase();
+  if (!raw?.bonus || !use || use === "none") return null;
+  try {
+    return validateChoice({ ...raw, bonus: null }, npc);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The turn a careful default would take when the model cannot answer in time: an area that catches two
  * or more, else all the attacks it has on the nearest enemy it can reach (moving up first), else close
  * in, else dodge. A creature that shoots better than it strikes shoots.

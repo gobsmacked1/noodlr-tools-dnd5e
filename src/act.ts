@@ -17,7 +17,7 @@ import {
   walkToCover,
   walkToStrike,
 } from "./party/battle";
-import { nearestFree, stands } from "./reach";
+import { nearestFree, stands, wallBetween } from "./reach";
 import { HIDE_DC } from "./rules";
 import { typeOf } from "./sheet";
 
@@ -290,8 +290,11 @@ async function act(u: Use, t: Turn): Promise<void> {
 async function closeOn(t: Turn, target: any, rangeFt: number, melee: boolean): Promise<boolean> {
   const { token } = t.snap;
   // A token a little off its square (6 ft from the next one) is still beside it; Midi QoL has the last
-  // word. A Barbarian held two blows at a goblin right next to him (2026-12-31).
-  const near = () => gapFt(token, target) <= rangeFt + OFF_SQUARE_FT;
+  // word. A Barbarian held two blows at a goblin right next to him (2026-12-31). Near through a wall is
+  // not near: a Warlock 5 ft from the Ranger, 20 ft on foot, never walked round with his potion.
+  const near = () =>
+    gapFt(token, target) <= rangeFt + OFF_SQUARE_FT &&
+    !wallBetween(token, target, melee ? "move" : "sight");
   if (near()) return true;
   // Out of reach for this turn: it keeps its movement for whatever it does instead.
   const ground = groundOf(token);
