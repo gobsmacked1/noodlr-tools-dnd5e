@@ -197,17 +197,8 @@ export async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): 
   else if (c.move?.when === "before" && c.action.use !== "hide" && !astray)
     await step("moving", () => go(c.move!));
   // A dash with nobody in view had nowhere to go: it makes for the fighting it hears.
-  if (dashes && (!c.move || astray) && snap.npc.fighting) {
-    const foe = foesOf(snap.token)[0];
-    if (foe)
-      await step("closing in", async () => {
-        t.left -= await walkToStrike(snap.token, foe, {
-          rangeFt: 5,
-          melee: true,
-          speedFt: t.left,
-        });
-      });
-  }
+  if (dashes && (!c.move || astray) && snap.npc.fighting)
+    await step("closing in", () => toTheFight(t));
   // A boon for itself comes before the blows it is meant to help (Rage, Steady Aim, Innate Sorcery), and
   // so does a mark on the enemy (Hunter's Mark, Hex).
   const boon = c.bonus ? snap.options.get(c.bonus.use)?.snap : undefined;
@@ -225,6 +216,13 @@ export async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): 
   if (c.bonus && !first && !early && !(other && second?.offhand))
     await step("its bonus action", () => act(c.bonus!, t));
   if (c.move?.when === "after" && !astray) await step("moving", () => go(c.move!));
+}
+
+/** With nobody in view, towards the nearest foe still standing, as far as its movement goes. */
+async function toTheFight(t: Turn): Promise<void> {
+  const foe = foesOf(t.snap.token)[0];
+  if (!foe) return;
+  t.left -= await walkToStrike(t.snap.token, foe, { rangeFt: 5, melee: true, speedFt: t.left });
 }
 
 /**
@@ -251,7 +249,7 @@ async function instead(t: Turn, c: Choice): Promise<void> {
     const key = plan.action.attacks?.[0]?.use ?? plan.action.use;
     const o = fresh.options.get(key)?.snap;
     now.left -= await move(fresh, plan.move, now.left, o?.rangeFt ?? 5, o?.melee ?? true);
-  }
+  } else if (plan.action.use === "dash") await toTheFight(now);
   await act(plan.action, now);
   t.left = now.left;
   t.hit = now.hit;

@@ -7,7 +7,7 @@
 // A follower's step: walk to its marching place on the leader's trail.
 
 import { nearestFree, overlaps, stands } from "../reach";
-import { type Heading, marchingSlots } from "./explore";
+import { type Heading, extendTrail, marchingSlots } from "./explore";
 import { fieldFrom, wayTo } from "./field";
 import { type Cell, type Grid, distances, key, neighbours, route } from "./grid";
 
@@ -329,7 +329,7 @@ export async function leaderStep(
       // Walked as far as this goal goes (or not at all): someone may stand on it, so do not come back.
       if (!best.door && squares && path.length - 1 <= most) tried.add(key(best.cell));
       const now = cellOf(f, doc);
-      if (key(trail.at(-1)!) !== key(now)) trail.push(now);
+      trail.splice(0, trail.length, ...extendTrail(trail, path, now));
       if (squares) {
         failed.delete(goalKey(best));
         return { kind: "walk", squares, to: now, trail: [...trail] };
@@ -380,7 +380,7 @@ export async function leaderStep(
     const path = route(grid, me, spot);
     if (path) await walkPath(doc, f, path, 12);
     const now = cellOf(f, doc);
-    if (key(trail.at(-1)!) !== key(now)) trail.push(now);
+    trail.splice(0, trail.length, ...extendTrail(trail, path ?? [], now));
     return { kind: "search", at: now, trail: [...trail] };
   }
   return { kind: "done", trail: [...trail] };

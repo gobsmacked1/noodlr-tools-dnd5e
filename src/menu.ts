@@ -55,6 +55,8 @@ export interface ActivitySnap {
   volleys?: number;
   /** The only creature types it works on (Hold Person: humanoids). */
   only?: string[];
+  /** It brings back the dead (Revivify), and does nothing for the living. */
+  raises?: boolean;
   /** A mark or curse on an enemy (Hunter's Mark, Hex): laid before the attacks it helps. */
   mark?: boolean;
   /** A smite: only right after a hit with a melee weapon or fist, on whoever was hit. */
@@ -91,6 +93,8 @@ export interface CreatureSnap {
   blocked?: string[];
   /** "unhurt", "hurt", "badly hurt", "down": what a creature can tell by looking. */
   state: string;
+  /** Dead, not just down (its state is "down" too): no healing helps it. */
+  dead?: boolean;
   conditions: string[];
   /** Its creature type ("fey"). */
   type?: string;
@@ -182,6 +186,9 @@ export function reachable(a: ActivitySnap, c: CreatureSnap, speedFt: number): bo
 
 function fits(a: ActivitySnap, c: CreatureSnap): boolean {
   if (a.only && !(c.type && a.only.includes(c.type))) return false;
+  // Neither dnd5e nor Midi QoL stops healing on the dead: a Fighter with three failed death saves was
+  // healed back into the fight, twice (2026-12-31).
+  if (a.aims !== "enemy" && Boolean(c.dead) !== Boolean(a.raises)) return false;
   return a.aims === "any" || a.aims === c.side;
 }
 
@@ -341,18 +348,30 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
       return { use: a.key };
     }
     if (!a.targeted || a.afterHit) return { use: a.key };
-    const targets: string[] = (Array.isArray(u.targets) ? u.targets : [u.targets])
-      .filter(Boolean)
-      .map((t: unknown) => {
-        const own = [SELF, "self", "me", npc.name.toLowerCase()];
-        if (a.aims !== "enemy" && own.includes(str(t, 80).toLowerCase())) return SELF;
-        const c = named(t);
-        if (!fits(a, c)) throw new Error(`${a.label} is not meant for ${c.name}`);
-        if (a.aims === "enemy" && !standing(c)) throw new Error(`${c.name} is down already`);
-        if (!reachable(a, c, budget))
-          throw new Error(`${c.name} is out of reach for ${a.label} this turn`);
-        return c.name;
-      });
+    const check = (t: unknown): string => {
+      const own = [SELF, "self", "me", npc.name.toLowerCase()];
+      if (a.aims !== "enemy" && !a.raises && own.includes(str(t, 80).toLowerCase())) return SELF;
+      const c = named(t);
+      if (a.aims !== "enemy" && c.dead && !a.raises)
+        throw new Error(`${c.name} is dead: ${a.label} cannot help`);
+      if (!fits(a, c)) throw new Error(`${a.label} is not meant for ${c.name}`);
+      if (a.aims === "enemy" && !standing(c)) throw new Error(`${c.name} is down already`);
+      if (!reachable(a, c, budget))
+        throw new Error(`${c.name} is out of reach for ${a.label} this turn`);
+      return c.name;
+    };
+    // Of several targets, those it can be used on: a Cleric's Mass Healing Word was refused for the one
+    // behind a wall, with the fallen Fighter in plain view (2026-12-31).
+    const targets: string[] = [];
+    let wrong: unknown = null;
+    for (const t of (Array.isArray(u.targets) ? u.targets : [u.targets]).filter(Boolean)) {
+      try {
+        targets.push(check(t));
+      } catch (err) {
+        wrong ??= err;
+      }
+    }
+    if (!targets.length && wrong) throw wrong;
     if (!targets.length) throw new Error(`${a.label} needs a target`);
     if (a.maxTargets > 0 && targets.length > a.maxTargets)
       throw new Error(`${a.label} takes at most ${a.maxTargets} target(s)`);
@@ -444,7 +463,8 @@ export function fallbackChoice(npc: NpcSnap): Choice {
     enemies.find(strikes) ??
     enemies.find((c) => !c.totalCover && !c.untargetable) ??
     enemies[0];
-  if (!nearest) return none;
+  // Nobody in view, but it hears the fight: it goes there rather than guard itself where it stands.
+  if (!nearest) return npc.fighting ? { ...none, action: { use: "dash" } } : none;
   const burst = npc.activities.find(
     (a) =>
       a.timing === "action" && a.area && (a.area.hits?.length ?? 0) >= 2 && !a.area.spills?.length,
@@ -521,7 +541,7 @@ export function describeMenu(npc: NpcSnap): string {
       .filter(Boolean)
       .join(", ");
     lines.push(
-      `- ${c.name} — ${c.side}${looks ? ` (${looks})` : ""}, ${c.distanceFt} ft, ${c.state}${c.conditions.length ? `, ${c.conditions.join(", ")}` : ""}${c.totalCover ? " (behind total cover)" : c.walkable === false ? " (beyond a wall or window: no way to walk up to it)" : ""}`,
+      `- ${c.name} — ${c.side}${looks ? ` (${looks})` : ""}, ${c.distanceFt} ft, ${c.dead ? "dead" : c.state}${c.conditions.length ? `, ${c.conditions.join(", ")}` : ""}${c.totalCover ? " (behind total cover)" : c.walkable === false ? " (beyond a wall or window: no way to walk up to it)" : ""}`,
     );
   }
   if (!npc.creatures.length) lines.push("- none");
@@ -579,7 +599,7 @@ export function describeMenu(npc: NpcSnap): string {
           const ft = c.walkFt?.[a.key];
           return ft ? `${c.name} (after walking ${ft} ft)` : c.name;
         });
-      if (a.aims === "ally") who.unshift(SELF);
+      if (a.aims === "ally" && !a.raises) who.unshift(SELF);
       return `${head} — ${who.length ? `can be used on: ${who.join(", ")}` : "nobody in reach this turn"}`;
     }
     return `${head}${walled.length ? ` — a wall blocks it at ${walled.join(", ")}` : ""}`;

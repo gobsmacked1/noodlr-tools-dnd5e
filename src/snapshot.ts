@@ -86,6 +86,13 @@ export function healthState(hp: { value?: number; max?: number } | undefined): s
   return value < max ? "hurt" : "unhurt";
 }
 
+/** Dead, not just down: marked so, or at 0 hit points with three failed death saves. */
+export function isDead(actor: any): boolean {
+  const { hp, death } = actor?.system?.attributes ?? {};
+  if (actor?.statuses?.has?.("dead")) return true;
+  return Number(hp?.max) > 0 && !(Number(hp?.value) > 0) && Number(death?.failure) >= 3;
+}
+
 /** The creature's dnd5e conditions and statuses (other modules' markers left out), by name. */
 function statusNames(actor: any): string[] {
   const effects = (CONFIG.statusEffects ?? []) as any[];
@@ -349,6 +356,7 @@ export function snapshot(
       totalCover: r.totalCover || undefined,
       blocked: !r.totalCover && r.blocked.length ? r.blocked : undefined,
       state: healthState(r.t.actor.system?.attributes?.hp),
+      dead: isDead(r.t.actor) || undefined,
       conditions: statusNames(r.t.actor),
       type: typeOf(r.t.actor),
       untargetable,

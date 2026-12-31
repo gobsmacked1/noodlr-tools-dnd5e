@@ -85,28 +85,43 @@ function hudRole(hud: any, html: any): void {
   const col = root?.querySelector(".col.left") ?? root?.querySelector(".left");
   if (!col) return;
   const now = roleOf(doc);
-  const select = document.createElement("select");
-  select.dataset.tooltip = game.i18n.localize("NOODLR_TOOLS.Roles.Hud");
-  select.style.cssText = "width:auto;min-width:7.5rem;height:2rem;pointer-events:all;";
-  const add = (value: string, text: string, chosen: boolean) => {
-    const o = document.createElement("option");
-    o.value = value;
-    o.textContent = text;
-    o.selected = chosen;
-    select.appendChild(o);
+  // Foundry's own pattern (movement actions, levels): a button that opens the list of the same name. A
+  // bare dropdown stood here before, and the Gamemaster could not find it (user, 2026-12-31).
+  const PALETTE = `${MODULE_ID}-role`;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "control-icon";
+  button.dataset.action = "togglePalette";
+  button.dataset.palette = PALETTE;
+  const from = now.set ? "NOODLR_TOOLS.Roles.Set" : "NOODLR_TOOLS.Roles.Auto";
+  const tip = `${game.i18n.localize("NOODLR_TOOLS.Roles.Hud")}: ${now.role}. ${game.i18n.localize(from)}.`;
+  button.dataset.tooltip = tip;
+  button.setAttribute("aria-label", tip);
+  button.innerHTML = `<i class="fa-solid fa-chess-knight" inert></i>`;
+  const list = document.createElement("div");
+  list.className = "palette palette-list";
+  list.dataset.palette = PALETTE;
+  const add = (role: Role | null, text: string, hint: string, chosen: boolean) => {
+    const entry = document.createElement("a");
+    entry.className = `palette-list-entry${chosen ? " active" : ""}`;
+    if (hint) entry.dataset.tooltip = hint;
+    const span = document.createElement("span");
+    span.textContent = text;
+    entry.appendChild(span);
+    entry.addEventListener("click", () => {
+      const done = role
+        ? doc.setFlag(MODULE_ID, "role", { role, leader: now.leader })
+        : doc.unsetFlag(MODULE_ID, "role");
+      void Promise.resolve(done)
+        .then(() => (hud.document === doc ? hud.render() : undefined))
+        .catch((err) => warn("roles: could not set the role:", err));
+    });
+    list.appendChild(entry);
   };
-  const auto = now.set ? game.i18n.localize("NOODLR_TOOLS.Roles.Auto") : `${now.role} (auto)`;
-  add("", auto, !now.set);
-  for (const r of ROLES) add(r, r, now.set && now.role === r);
-  select.addEventListener("change", () => {
-    const done = select.value
-      ? doc.setFlag(MODULE_ID, "role", { role: select.value, leader: now.leader })
-      : doc.unsetFlag(MODULE_ID, "role");
-    void Promise.resolve(done).catch((err) => warn("roles: could not set the role:", err));
-  });
-  for (const type of ["click", "pointerdown", "mousedown"])
-    select.addEventListener(type, (ev) => ev.stopPropagation());
-  col.appendChild(select);
+  const auto = game.i18n.localize("NOODLR_TOOLS.Roles.Auto");
+  add(null, now.set ? auto : `${auto}: ${now.role}`, "", !now.set);
+  for (const r of ROLES) add(r, r, ROLE_SUMMARY[r], now.set && now.role === r);
+  col.append(button, list);
 }
 
 export function watchRoles(): void {

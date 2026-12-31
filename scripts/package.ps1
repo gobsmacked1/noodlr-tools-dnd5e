@@ -1,4 +1,4 @@
-# Builds and zips a release: module.zip with module.json, dist/, lang/, README, changelog, LICENSE.
+﻿# Builds and zips a release: module.zip with module.json, dist/, lang/, README, changelog, LICENSE.
 # Runs the same gates as CI first, and checks that package.json and module.json agree.
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -17,7 +17,8 @@ Remove-Item module.zip -ErrorAction SilentlyContinue
 Compress-Archive -Path module.json, dist, lang, README.md, changelog.md, LICENSE -DestinationPath module.zip
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead("$PWD\module.zip")
-$names = $zip.Entries | ForEach-Object { $_.FullName -replace "\\", "/" }
+# As they are: Windows PowerShell 5 writes "dist\…" (0.14.4 went out so); run this with pwsh.
+$names = $zip.Entries | ForEach-Object { $_.FullName }
 $zip.Dispose()
 foreach ($need in "module.json", "dist/noodlr-tools-dnd5e.js", "lang/en.json") {
   if ($names -notcontains $need) { throw "module.zip is missing $need" }

@@ -131,6 +131,9 @@ export function isFollowUpStep(activity: any): boolean {
   return listOf(item).some((a: any) => a !== activity && a.consumption?.spellSlot === true);
 }
 
+/** Spells that bring back the dead; every other healing needs a living creature. */
+const RAISES = /^(revivify|raise dead|(true )?resurrection|reincarnate)\b/i;
+
 function rangeFt(activity: any): number | null {
   const item = activity.item;
   if (activity.type === "attack") {
@@ -513,6 +516,7 @@ export function readSheet(
         maxTargets: targeted ? Number(a.target?.affects?.count) || 1 : 0,
         // What neither hurts nor calls for a save is a boon: not for foes (Invisibility was).
         aims: (forAllies || !harmful) && !mark ? "ally" : "enemy",
+        raises: RAISES.test(String(item.name)) || undefined,
         mark: mark || undefined,
         only: (harmful && onlyOn(item, a)) || undefined,
         note:

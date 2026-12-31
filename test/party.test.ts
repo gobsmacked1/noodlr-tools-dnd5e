@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { type Cell, type Grid, distances, key, route } from "../src/party/grid";
-import { frontiers, marchingSlots, pickFrontier } from "../src/party/explore";
+import { extendTrail, frontiers, marchingSlots, pickFrontier } from "../src/party/explore";
 import { partyRoles } from "../src/party/roles";
 
 // A 10 x 6 room split by a wall at x = 5 (between columns 4 and 5), with a door gap at row 2.
@@ -62,6 +62,20 @@ test("marching order: one cell further back along the trail per place", () => {
     { i: 1, j: 1 },
     { i: 1, j: 1 },
   ]);
+});
+
+test("the trail holds every cell walked, so the party follows a step apart", () => {
+  const row = (from: number, to: number): Cell[] =>
+    Array.from({ length: from - to + 1 }, (_, k) => ({ i: from - k, j: 2 }));
+  let trail = extendTrail([{ i: 9, j: 2 }], row(9, 3), { i: 3, j: 2 });
+  assert.deepEqual(trail, row(9, 3), "no cell twice, none left out");
+  assert.deepEqual(marchingSlots(trail, 3), row(6, 4).reverse());
+  // Stopped short of the end; then moved off the way, or not at all.
+  trail = extendTrail(trail, row(3, 0), { i: 2, j: 2 });
+  assert.deepEqual(trail.at(-1), { i: 2, j: 2 });
+  assert.equal(trail.length, 8);
+  assert.deepEqual(extendTrail(trail, row(2, 0), { i: 2, j: 3 }).at(-1), { i: 2, j: 3 });
+  assert.equal(extendTrail(trail, [], { i: 2, j: 2 }).length, 8);
 });
 
 test("the party knows who picks, forces, searches and talks", () => {

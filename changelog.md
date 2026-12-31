@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.14.5
+
+- **A creature's role has a button of its own.** Right-click its token and click the chess knight on the left:
+  a list of the six roles, and "From its sheet" to go back. It was an unmarked dropdown before.
+- **A party exploring on its own stays together.** Its members walked up to 30 ft apart, so whoever led met a
+  fight alone.
+- **The dead stay dead.** Healing is no longer offered on a character with three failed death saves; Revivify
+  and its like are, and only on the dead.
+- A spell for several creatures is cast on those it can reach instead of being refused for one it cannot.
+- With no enemy in view, a creature or character left to its careful default goes to the fight it hears.
+- With no Gamemaster online, a creature's Parry and similar offers are answered instead of running out.
+
 ## 0.14.4
 
 - A creature or character next to its target but with a wall between walks round to it first. A healing

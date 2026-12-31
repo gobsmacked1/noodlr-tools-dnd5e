@@ -175,6 +175,14 @@ function onBotDialog(app: any): void {
       void chooseOnBot(app, name, title, list);
       return;
     }
+    // "Knight - AC 18" [? / Parry (+2) / Cancel]: a creature may spend something to change a roll.
+    if (name === "RollModifyDialog" && app.data?.actor && !app.data.actor.hasPlayerOwner) {
+      void chooseOnBot(app, name, title, list, {
+        who: String(app.data.actor.name),
+        cancel: list.find((b) => /^cancel$/i.test(label(b))),
+      });
+      return;
+    }
     log(`unattended: a dialog nobody answers: ${name} "${title}" [${list.map(label).join(" / ")}]`);
   }, 800);
 }
@@ -193,17 +201,19 @@ function fillRequired(app: any): void {
 /**
  * A choice Midi asks of the GM in the middle of an NPC's action (which effect of a spell with two,
  * e.g. Blindness/Deafness): the NPC whose turn it is picks with the NPC model, else the first option.
+ * With `offer`, a creature is offered something it may decline (Parry): none, or no answer, cancels.
  */
 async function chooseOnBot(
   app: any,
   name: string,
   title: string,
   list: HTMLButtonElement[],
+  offer?: { who: string; cancel?: HTMLButtonElement },
 ): Promise<void> {
-  const options = list.map(label).filter((l) => !/^(cancel|close|pause)$/i.test(l));
+  const options = list.map(label).filter((l) => !/^(cancel|close|pause|\?)$/i.test(l));
   // A yes/no prompt names whose it is ("Goblin Hexer | Opportunity Attack"), often not whose turn it is.
   const [owner, about] = title.includes(" | ") ? title.split(" | ") : [null, title];
-  const who = owner ?? game.combat?.combatant?.actor?.name ?? "the creature";
+  const who = offer?.who ?? owner ?? game.combat?.combatant?.actor?.name ?? "the creature";
   // A neutral creature is not in the fight: it does not lash out at whoever passes (the Giant Badger
   // went for the party, 2026-12-23).
   const mine = game.combat?.combatants?.find?.((c: any) => owner && c.name === owner)?.token;
@@ -226,17 +236,26 @@ async function chooseOnBot(
         },
         {
           role: "user",
-          content: `${owner ? `${who} may use ${about}` : `${who} is using ${about}`}. Options:\n${options.map((o) => `- ${o}`).join("\n")}`,
+          content: offer
+            ? `${who} may change a roll (${about}), at the cost of the ability named. Options:\n${options.map((o) => `- ${o}`).join("\n")}\n- none`
+            : `${owner ? `${who} may use ${about}` : `${who} is using ${about}`}. Options:\n${options.map((o) => `- ${o}`).join("\n")}`,
         },
       ],
       maxTokens: 200,
       temperature: 0.4,
       reasoning: { effort: "low" },
-      signal: AbortSignal.timeout(6000),
+      // Midi closes the offer by itself after about 7 s, and this starts 0.8 s in.
+      signal: AbortSignal.timeout(offer ? 4500 : 6000),
     });
     pick = pickReaction(reply, options);
   } catch {
     pick = null;
+  }
+  if (offer && !pick) {
+    if (!app.rendered) return;
+    log(`unattended: ${name} "${title}" → none of [${options.join(" / ")}]`);
+    offer.cancel?.click();
+    return;
   }
   const chosen = pick ?? options[0];
   const btn = list.find((b) => label(b) === chosen);

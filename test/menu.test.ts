@@ -134,6 +134,46 @@ test("a turn spoiled only by its bonus action is kept without it", () => {
   assert.equal(withoutBonus(null, ranger), null);
 });
 
+test("healing reaches the living it can, never the dead; only a raising spell does", () => {
+  const heal = {
+    ...boss.activities[1],
+    key: "h1",
+    label: "Mass Healing Word",
+    aims: "ally" as const,
+    rangeFt: 60,
+    maxTargets: 6,
+  };
+  const raise = { ...heal, key: "h2", label: "Revivify", raises: true, maxTargets: 1 };
+  const ally = { ...boss.creatures[2], walkFt: { h1: 0, h2: 0 } };
+  const cleric = {
+    ...boss,
+    activities: [heal, raise],
+    creatures: [
+      { ...ally, name: "Fallen", state: "down" },
+      { ...ally, name: "Walled", state: "down", walkFt: { h1: null, h2: null } },
+      { ...ally, name: "Dead", state: "down", dead: true },
+    ],
+  };
+  const on = (use: string, targets: string[]) =>
+    validateChoice({ action: { use, targets } }, cleric).action.targets;
+  assert.deepEqual(on("h1", ["Walled", "Fallen", "Dead", "yourself"]), ["Fallen", "yourself"]);
+  assert.throws(() => on("h1", ["Walled"]), /out of reach/);
+  assert.throws(() => on("h1", ["Dead"]), /is dead/);
+  assert.deepEqual(on("h2", ["Dead"]), ["Dead"]);
+  assert.throws(() => on("h2", ["Fallen"]), /not meant for/);
+  const menu = describeMenu(cleric);
+  assert.match(menu, /Mass Healing Word.*can be used on: yourself, Fallen$/m);
+  assert.match(menu, /Revivify.*can be used on: Dead$/m);
+  assert.match(menu, /- Dead — ally, 10 ft, dead/);
+});
+
+test("with no enemy in view, the fallback goes to the fight it hears", () => {
+  const alone = { ...boss, creatures: [boss.creatures[2]] };
+  assert.equal(fallbackChoice(alone).action.use, "dodge");
+  const hears = { ...alone, fighting: { direction: "north", feet: 40 } };
+  assert.equal(fallbackChoice(hears).action.use, "dash");
+});
+
 test("a creature seen through a window can be shot but not reached in melee", () => {
   const behind: NpcSnap = {
     ...boss,

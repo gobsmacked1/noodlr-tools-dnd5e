@@ -53,6 +53,19 @@ export function pickFrontier(
   return best && { cell: best.cell, steps: best.steps };
 }
 
+/**
+ * The leader's trail after a walk along `path` that ended on `now`: every cell of it, not just the last.
+ * With only the ends of walks in it, "one cell further back" was six squares, and the party marched 30 ft
+ * apart: a Fighter fell alone before anyone could reach him (2026-12-31).
+ */
+export function extendTrail(trail: Cell[], path: Cell[], now: Cell): Cell[] {
+  const end = path.findIndex((c) => key(c) === key(now));
+  const out = [...trail];
+  for (const c of end >= 0 ? path.slice(0, end + 1) : [now])
+    if (!out.length || key(out.at(-1)!) !== key(c)) out.push(c);
+  return out;
+}
+
 /** Each member's place in a marching order: the leader's trail, one cell further back per place. */
 export function marchingSlots(trail: Cell[], members: number): Cell[] {
   const slots: Cell[] = [];
