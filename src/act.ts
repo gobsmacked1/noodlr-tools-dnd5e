@@ -13,6 +13,7 @@ import {
   groundOf,
   isUnseen,
   OFF_SQUARE_FT,
+  riseUp,
   walkAway,
   walkToCover,
   walkToStrike,
@@ -216,6 +217,11 @@ export async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): 
   if (c.bonus && !first && !early && !(other && second?.offhand))
     await step("its bonus action", () => act(c.bonus!, t));
   if (c.move?.when === "after" && !astray) await step("moving", () => go(c.move!));
+  // A flier that is not in the thick of it ends its turn out of reach.
+  await step("rising", async () => {
+    const up = await riseUp(snap.token, foesOf(snap.token), t.left);
+    if (up) log(`${snap.npc.name}: rises ${up} ft, out of reach`);
+  });
 }
 
 /** With nobody in view, towards the nearest foe still standing, as far as its movement goes. */

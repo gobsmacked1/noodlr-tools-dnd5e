@@ -93,6 +93,8 @@ export interface CreatureSnap {
   blocked?: string[];
   /** "unhurt", "hurt", "badly hurt", "down": what a creature can tell by looking. */
   state: string;
+  /** How far above it (or, below 0, beneath it) the creature is, in feet. */
+  aboveFt?: number;
   /** Dead, not just down (its state is "down" too): no healing helps it. */
   dead?: boolean;
   conditions: string[];
@@ -136,6 +138,8 @@ export interface NpcSnap {
   active?: string[];
   /** It starts its turn prone and stands up first. */
   stands?: boolean;
+  /** It flies this turn. */
+  flies?: boolean;
   /** The dangerous ground it stands on ("Wall of Fire"). */
   danger?: string;
   /** Weapons on the sheet it cannot use now (a bow behind a shield, no arrows): said, or it tries. */
@@ -523,6 +527,10 @@ export function describeMenu(npc: NpcSnap): string {
     lines.push(
       `You are concentrating on ${npc.concentrating}: another concentration spell would end it.`,
     );
+  if (npc.flies)
+    lines.push(
+      "You fly: your walks go over creatures and bad ground, and a move away from someone takes you up as well, out of reach.",
+    );
   if (npc.danger)
     lines.push(
       `You stand in danger (${npc.danger}): get out of it this turn, whatever else you do; any walk you take ends clear of it.`,
@@ -532,6 +540,7 @@ export function describeMenu(npc: NpcSnap): string {
   for (const c of npc.creatures) {
     const looks = [
       c.size?.toLowerCase(),
+      c.aboveFt ? `${Math.abs(c.aboveFt)} ft ${c.aboveFt > 0 ? "above" : "below"} you` : "",
       c.caster ? "casts spells" : "",
       c.insisted ? "you insist on fighting them" : "",
       c.untargetable ? `you will not target them: ${c.untargetable}` : "",

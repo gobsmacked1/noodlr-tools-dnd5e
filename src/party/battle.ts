@@ -9,6 +9,16 @@ import { type Field, bestWithin, cut, fieldFrom, nearestGood, wayTo } from "./fi
 import { log, warn } from "../constants";
 import { doorBetween, stepKey, worksDoors } from "./doorway";
 import { type Cell, type Grid, key } from "./grid";
+import {
+  type Motion,
+  heightFor,
+  heightOf,
+  leapsFrom,
+  motionOf,
+  profile,
+  tallFt,
+  withHeight,
+} from "./motion";
 import { RISK, terrainOf } from "./terrain";
 
 /** How far off its square a token may stand and still count as on it (less than half a square). */
@@ -41,6 +51,13 @@ interface Ground {
   doors: Map<string, any>;
   /** What makes the square it stands on dangerous, or null. */
   danger: string | null;
+  motion: Motion;
+  /** Whether it can be at any height there: flying, or clinging to a wall it touches. */
+  free(c: Cell): boolean;
+  /** How high it has to be to pass over whoever is there (0: nobody). */
+  over(c: Cell): number;
+  /** It goes under that square: someone stands there, or it hurts. */
+  under(c: Cell): boolean;
 }
 
 /** The fight on this scene, if one is under way. */
@@ -182,7 +199,13 @@ export function groundOf(doc: any, horizon = HORIZON): Ground | null {
   // fallen creature that carries no "unconscious" status, so walk() turns its test off.
   const systemBlocks = tokensBlock() ? canvas.tokens : null;
   const k = Math.floor((Number(doc._source.elevation) || 0) / ft + 1e-8);
+  const motion = motionOf(doc);
+  const over = (c: Cell): number =>
+    Math.max(0, ...others.filter((t: any) => on([t], c)).map((t: any) => heightOf(t) + tallFt(t)));
   const barred = (c: Cell): boolean => {
+    // Over their heads, where there is room; under their feet.
+    if (motion.fly) return over(c) > motion.high;
+    if (motion.burrow) return false;
     if (!systemBlocks || !doc.object) return on(up, c);
     if (!on(others, c) || on(down, c)) return false;
     for (let x = 0; x < w; x++)
@@ -211,10 +234,26 @@ export function groundOf(doc: any, horizon = HORIZON): Ground | null {
       on(others, c) &&
       systemBlocks.isOccupiedGridSpaceDifficult?.({ i: c.j, j: c.i, k }, doc.object),
     );
+  const under = (c: Cell): boolean =>
+    !motion.fly && motion.burrow > 0 && (on(up, c) || Boolean(land.danger(c)));
   const weigh = (c: Cell) => {
     const cost = land.cost(c);
+    if (motion.fly) return { cost, risk: land.danger(c) ? RISK : 0 };
+    if (under(c)) return { cost: motion.burrow, risk: 0.5 };
     return { cost: cost < 2 && crowded(c) ? cost + 1 : cost, risk: land.danger(c) ? RISK : 0 };
   };
+  // Over a pit or a strip of fire, with a run-up of two squares; half as far from standing.
+  const pit = (c: Cell) => land.cost(c) === Infinity || Boolean(land.danger(c));
+  const leaps = (c: Cell, steps: number) =>
+    motion.fly || motion.leapFt < 10
+      ? []
+      : leapsFrom(
+          c,
+          steps >= 2 ? motion.leapFt : motion.leapFt / 2,
+          pit,
+          (at) => onMap(at) && !on(others, at),
+          (a, b) => !move?.testCollision?.(centre(a), centre(b), { type: "move", mode: "any" }),
+        );
   return {
     doc,
     g,
@@ -222,18 +261,41 @@ export function groundOf(doc: any, horizon = HORIZON): Ground | null {
     centre,
     doors,
     danger: land.danger(start),
+    motion,
+    over,
+    under,
+    free: (c) =>
+      motion.fly ||
+      (motion.clings &&
+        [
+          { i: c.i + 1, j: c.j },
+          { i: c.i - 1, j: c.j },
+          { i: c.i, j: c.j + 1 },
+          { i: c.i, j: c.j - 1 },
+        ].some((n) => grid.blocked(c, n))),
     // Nobody ends a walk where it hurts.
     stand: (c) => onMap(c) && !on(others, c) && !land.danger(c),
-    field: fieldFrom(grid, start, horizon, (c) => (outside || onMap(c)) && !barred(c), weigh),
+    field: fieldFrom(
+      grid,
+      start,
+      horizon,
+      (c) => (outside || onMap(c)) && !barred(c),
+      weigh,
+      leaps,
+    ),
   };
 }
 
-/** Feet from standing on `c` to `other`, as the menu measures it (centres, less the extra size). */
-function feet(gr: Ground, c: Cell, other: any): number {
-  const a = gr.centre(c);
+/** Feet from `c`, at height `z`, to `other`, as the menu measures it (centres, less the extra size). */
+function feet(gr: Ground, c: Cell, other: any, z = gr.motion.z): number {
+  const a = { ...gr.centre(c), elevation: z };
   const o = size(other);
   const s = stands(other);
-  const b = { x: s.x + (o.w * gr.g) / 2, y: s.y + (o.h * gr.g) / 2 };
+  const b = {
+    x: s.x + (o.w * gr.g) / 2,
+    y: s.y + (o.h * gr.g) / 2,
+    elevation: heightOf(other),
+  };
   const m = Number((globalThis as any).canvas?.grid?.measurePath?.([a, b])?.distance);
   const d = Number.isFinite(m) ? m : (Math.hypot(a.x - b.x, a.y - b.y) / gr.g) * gr.ft;
   const mine = size(gr.doc);
@@ -241,9 +303,14 @@ function feet(gr: Ground, c: Cell, other: any): number {
   return Math.max(gr.ft, Math.round(d - extra));
 }
 
+/** The height to strike `other` from over `c`, or null: it is too far above or below. */
+const strikeHeight = (gr: Ground, c: Cell, other: any, rangeFt: number): number | null =>
+  heightFor(gr.motion, heightOf(other), rangeFt, gr.free(c));
+
 /** Whether it could strike `other` from `c`: in range, and no wall between (none that blocks sight, for a ranged attack). */
 function strikes(gr: Ground, c: Cell, other: any, rangeFt: number, melee: boolean): boolean {
-  if (feet(gr, c, other) > rangeFt + OFF_SQUARE_FT) return false;
+  const z = strikeHeight(gr, c, other, rangeFt);
+  if (z === null || feet(gr, c, other, z) > rangeFt + OFF_SQUARE_FT) return false;
   const o = size(other);
   const type = melee ? "move" : "sight";
   const backend = (CONFIG as any).Canvas?.polygonBackends?.[type];
@@ -262,13 +329,21 @@ export function feetToStrike(
   melee: boolean,
 ): number | null {
   const at = nearestGood(gr.field, gr.stand, (c) => strikes(gr, c, other, rangeFt, melee));
-  return at ? at.steps * gr.ft : null;
+  if (!at) return null;
+  const z = strikeHeight(gr, at.cell, other, rangeFt) ?? gr.motion.z;
+  return Math.round(withHeight(at.steps, gr.motion.z, z)) * gr.ft;
 }
 
-/** Walk these cells (the first is where it stands); returns the feet it has walked. */
-async function walk(gr: Ground, path: Cell[]): Promise<number> {
-  if (path.length < 2) return 0;
+/**
+ * Walk these cells (the first is where it stands), to end at height `to` where it may; returns the feet it
+ * has gone. Fliers rise over whoever is in the way.
+ */
+async function walk(gr: Ground, path: Cell[], to?: number): Promise<number> {
   const { doc, g } = gr;
+  const z0 = heightOf(doc);
+  const end1 = path.at(-1);
+  const z1 = end1 && to !== undefined && gr.free(end1) ? to : z0;
+  if (path.length < 2 && z1 === z0) return 0;
   // A closed door on the way: up to it, open it, and on with what is left of the walk.
   const k = path.findIndex((c, n) => n > 0 && gr.doors.has(stepKey(path[n - 1], c)));
   if (k > 0) {
@@ -279,13 +354,27 @@ async function walk(gr: Ground, path: Cell[]): Promise<number> {
     const door = gr.doors.get(step);
     if (!(await openDoor(doc, door, gr.centre(path[k - 1]), gr.centre(path[k])))) return walked;
     gr.doors.delete(step);
-    return walked + (await walk(gr, path.slice(k - 1)));
+    return walked + (await walk(gr, path.slice(k - 1), to));
   }
-  const points = path.slice(1).map((c) => ({ x: c.i * g, y: c.j * g }));
+  const cells = path.slice(1);
+  const heights = gr.motion.fly
+    ? profile(cells.length, z0, z1, Math.max(z0, ...cells.map(gr.over)))
+    : profile(cells.length, z0, z1, z0);
+  const how = (c: Cell, n: number): { action?: string } => {
+    const from = path[n] ?? c;
+    if (Math.max(Math.abs(c.i - from.i), Math.abs(c.j - from.j)) > 1) return { action: "jump" };
+    if (gr.motion.fly) return { action: "fly" };
+    if (gr.under(c)) return { action: "burrow" };
+    return z1 !== z0 ? { action: "climb" } : {};
+  };
+  const points = heights.map((elevation, n) => {
+    const c = cells[n] ?? path.at(-1)!;
+    return { x: c.i * g, y: c.j * g, elevation, ...how(c, n) };
+  });
   // The way was planned around everyone who bars it; dnd5e's own test would also stop at the fallen.
-  const go = (to: { x: number; y: number }[], extra: object = {}) =>
+  const go = (way: { x: number; y: number }[], extra: object = {}) =>
     Promise.race([
-      doc.move(to, { constrainOptions: { ignoreTokens: true }, ...extra }),
+      doc.move(way, { constrainOptions: { ignoreTokens: true }, ...extra }),
       new Promise((r) => setTimeout(r, 12_000)),
     ]);
   const here = () => {
@@ -300,7 +389,9 @@ async function walk(gr: Ground, path: Cell[]): Promise<number> {
   // stopped for any other reason (a trap, a creature that holds it) stays stopped.
   const cut = here();
   const stopped = Boolean(doc.movement?.constrained);
-  const spot = (k: number) => [{ x: path[k].i * g, y: path[k].j * g }];
+  const spot = (k: number) => [
+    { x: path[k].i * g, y: path[k].j * g, elevation: points[Math.max(0, k - 1)]?.elevation ?? z0 },
+  ];
   // Stopped between squares, on the very last one too: onto the square of its way that it had reached.
   if (cut >= 0 && !onSquare())
     await go(spot(cut), { constrainOptions: { ignoreWalls: true, ignoreTokens: true } });
@@ -312,7 +403,8 @@ async function walk(gr: Ground, path: Cell[]): Promise<number> {
     at >= 0 ? path[at] : { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
   // What it took of its movement: more than the squares it crossed, over difficult ground.
   const spent = gr.field.steps.get(key(end)) ?? path.length - 1;
-  return Math.max(0, spent - (gr.field.steps.get(key(path[0])) ?? 0)) * gr.ft;
+  const squares = Math.max(0, spent - (gr.field.steps.get(key(path[0])) ?? 0));
+  return Math.round(withHeight(squares, z0, heightOf(doc))) * gr.ft;
 }
 
 /** Whether nobody in `watchers` has a line of sight to it where it stands now. */
@@ -323,6 +415,10 @@ export function isUnseen(doc: any, watchers: any[]): boolean {
   const at = { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
   return unseenAt(gr, at, watchers);
 }
+
+/** As near to height `z` as `budget` squares of movement take it. */
+const within = (gr: Ground, z: number, budget: number): number =>
+  Math.min(gr.motion.z + budget * 5, Math.max(gr.motion.z - budget * 5, z));
 
 /**
  * Walk toward `other` until it can be struck, as far as `speedFt` allows; with no way there, as near
@@ -337,10 +433,16 @@ export async function walkToStrike(
   if (!gr) return 0;
   const budget = Math.floor(o.speedFt / gr.ft);
   const goal = nearestGood(gr.field, gr.stand, (c) => strikes(gr, c, other, o.rangeFt, o.melee));
+  const near = (c: Cell): number =>
+    strikeHeight(gr, c, other, Math.max(5, o.rangeFt)) ?? gr.motion.z;
   const target = goal
     ? goal.cell
-    : bestWithin(gr.field, budget, gr.stand, (c) => feet(gr, c, other));
-  return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand, gr.field));
+    : bestWithin(gr.field, budget, gr.stand, (c) => feet(gr, c, other, near(c)));
+  return walk(
+    gr,
+    cut(wayTo(gr.field, target), budget, gr.stand, gr.field),
+    within(gr, near(target), budget),
+  );
 }
 
 /**
@@ -358,8 +460,33 @@ export async function walkAway(
   const budget = Math.floor(speedFt / gr.ft);
   const fits = (c: Cell) =>
     gr.stand(c) && (!keep || strikes(gr, c, keep.target, keep.rangeFt, keep.melee));
-  const target = bestWithin(gr.field, budget, fits, (c) => -feet(gr, c, other));
-  return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand, gr.field));
+  // A flier gets away upwards too, but no higher than it can still strike from.
+  const up = within(gr, gr.motion.high, budget);
+  const height = (c: Cell): number => {
+    if (!gr.free(c)) return gr.motion.z;
+    for (let z = up; keep && z > gr.motion.low; z -= 5)
+      if (feet(gr, c, keep.target, z) <= keep.rangeFt) return z;
+    return keep ? gr.motion.z : up;
+  };
+  const target = bestWithin(gr.field, budget, fits, (c) => -feet(gr, c, other, height(c)));
+  return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand, gr.field), height(target));
+}
+
+/** How high a flier goes to be out of everyone's reach below. */
+const PERCH_FT = 20;
+
+/**
+ * A flier with movement left rises out of reach, unless someone stands next to it, who would strike as it
+ * leaves. Returns the feet risen.
+ */
+export async function riseUp(doc: any, foes: any[], leftFt: number): Promise<number> {
+  const gr = groundOf(doc, 1);
+  if (!gr?.motion.fly || leftFt < gr.ft || !foes.length) return 0;
+  const here = gr.field.cells[0];
+  if (foes.some((f) => feet(gr, here, f) <= 10)) return 0;
+  const want = Math.min(gr.motion.high, gr.motion.low + PERCH_FT);
+  const z = within(gr, want, Math.floor(leftFt / gr.ft));
+  return z > gr.motion.z ? walk(gr, [here], z) : 0;
 }
 
 /** Whether nobody in `watchers` has a line of sight to a creature of this size standing on `c`. */

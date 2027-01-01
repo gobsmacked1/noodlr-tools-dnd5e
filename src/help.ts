@@ -24,7 +24,11 @@ export function gapFt(a: any, b: any): number {
   const px = Number(scene?.grid?.size) || 100;
   const mid = (t: any) => {
     const s = stands(t);
-    return { x: s.x + (s.width * px) / 2, y: s.y + (s.height * px) / 2 };
+    return {
+      x: s.x + (s.width * px) / 2,
+      y: s.y + (s.height * px) / 2,
+      elevation: Number(t._source?.elevation ?? t.elevation) || 0,
+    };
   };
   const ca = mid(a);
   const cb = mid(b);

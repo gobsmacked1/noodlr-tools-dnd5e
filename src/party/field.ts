@@ -27,6 +27,7 @@ export function fieldFrom(
   limit: number,
   pass: (c: Cell) => boolean = () => true,
   weigh: (c: Cell) => Weight = () => ({ cost: 1, risk: 0 }),
+  leaps: (c: Cell, steps: number) => { cell: Cell; cost: number }[] = () => [],
 ): Field {
   const steps = new Map([[key(start), 0]]);
   const from = new Map<string, Cell | null>([[key(start), null]]);
@@ -56,11 +57,16 @@ export function fieldFrom(
       if (done.has(k) || at(total.get(k)!) !== w) continue;
       done.add(k);
       cells.push(c);
-      for (const next of neighbours(g, c)) {
+      const ways = [
+        ...neighbours(g, c).map((cell) => ({ cell, weight: weightOf(cell) })),
+        ...leaps(c, steps.get(k)!).map((x) => ({
+          cell: x.cell,
+          weight: { cost: x.cost, risk: 0 },
+        })),
+      ];
+      for (const { cell: next, weight } of ways) {
         const nk = key(next);
-        if (done.has(nk)) continue;
-        const weight = weightOf(next);
-        if (!weight || !Number.isFinite(weight.cost)) continue;
+        if (done.has(nk) || !weight || !Number.isFinite(weight.cost)) continue;
         const walked = steps.get(k)! + weight.cost;
         if (walked > limit) continue;
         const sum = total.get(k)! + Math.max(0.25, weight.cost + weight.risk);

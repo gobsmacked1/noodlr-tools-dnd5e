@@ -16,6 +16,7 @@ import { dealingVerb, hirelingEndVerb, hirelingRenewVerb, watchHirelings } from 
 import { forgetKnowledge } from "./knowledge";
 import { forgetLore } from "./lore";
 import { registerOutcomes } from "./outcomes";
+import { watchFalls } from "./fall";
 import { watchIdle } from "./idle";
 import { battleWalk } from "./party/battle";
 import { partyRoles } from "./party/roles";
@@ -115,6 +116,7 @@ Hooks.once("ready", () => {
   watchRoles();
   watchCommands();
   watchDeeds();
+  watchFalls();
   watchLeftovers();
   watchLeaders(tellNews);
   // The first canvasReady of a session fires before `ready`, and right after `ready` this client may

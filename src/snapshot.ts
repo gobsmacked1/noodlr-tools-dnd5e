@@ -9,6 +9,7 @@ import { advise } from "./doctrine";
 import { SELF, type ActivitySnap, type CreatureSnap, type NpcSnap } from "./menu";
 import { moraleOptions, type Nature } from "./morale";
 import { feetToCover, feetToStrike, groundOf } from "./party/battle";
+import { heightOf } from "./party/motion";
 import { stands } from "./reach";
 import { classify, type Role } from "./roles";
 import { areaOf, onlyOn, readSheet, typeOf, type MidiConfig, type SheetOption } from "./sheet";
@@ -284,7 +285,11 @@ export function snapshot(
       const side = d === mine ? "ally" : d * mine < 0 ? "enemy" : null;
       if (!side) return null;
       // Centre to centre by the scene's own diagonal rule, less the creatures' extra size.
-      const measured = canvas.grid?.measurePath?.([center, t.center])?.distance;
+      const high = (x: any) => Number(x.document._source?.elevation ?? x.document.elevation) || 0;
+      const measured = canvas.grid?.measurePath?.([
+        { x: center.x, y: center.y, elevation: high(token.object) },
+        { x: t.center.x, y: t.center.y, elevation: high(t) },
+      ])?.distance;
       const centreFt = Number.isFinite(measured)
         ? measured
         : (Math.hypot(t.center.x - center.x, t.center.y - center.y) / g) * gridFt;
@@ -355,6 +360,7 @@ export function snapshot(
       blocked: !r.totalCover && r.blocked.length ? r.blocked : undefined,
       state: healthState(r.t.actor.system?.attributes?.hp),
       dead: isDead(r.t.actor) || undefined,
+      aboveFt: Math.round(heightOf(r.t.document) - heightOf(token)) || undefined,
       conditions: statusNames(r.t.actor),
       type: typeOf(r.t.actor),
       untargetable,
@@ -438,6 +444,7 @@ export function snapshot(
     active: sheet.active.length ? sheet.active : undefined,
     stands: prone || undefined,
     danger: ground?.danger ?? undefined,
+    flies: ground?.motion.fly || undefined,
     unusable: sheet.unusable,
     creatures: creatureSnaps,
     canHelp:

@@ -4,6 +4,7 @@
 // does (lava, spikes, a pit). Creatures know their own ground; a character knows what its player can see.
 
 import type { Cell } from "./grid";
+import { motionOf } from "./motion";
 
 /** What a dangerous square is worth avoiding, in squares of detour. */
 export const RISK = 6;
@@ -68,8 +69,35 @@ function areaFacts(region: any, doc: any): AreaFacts {
   };
 }
 
+/** How a creature goes, as far as the ground matters to it. */
+export interface Gait {
+  /** Above it: what lies on the ground is nothing to it. */
+  aloft?: boolean;
+  swims?: boolean;
+  climbs?: boolean;
+  clings?: boolean;
+}
+
+/** Whether rough ground of these kinds is none to it: water to a swimmer, rocks to a climber (pure). */
+export function atHome(types: string[], gait: Gait): boolean {
+  if (gait.aloft) return true;
+  const easy = [
+    ...(gait.swims ? ["liquid"] : []),
+    ...(gait.climbs ? ["slope", "rocks"] : []),
+    ...(gait.clings ? ["web"] : []),
+  ];
+  return types.length > 0 && types.every((t) => easy.includes(t));
+}
+
+const gaitOf = (doc: any): Gait => {
+  const m = doc?.actor?.system?.attributes?.movement ?? {};
+  const has = (k: string) => Number(m.speeds?.[k] ?? m[k]) > 0;
+  const move = motionOf(doc);
+  return { aloft: move.fly, swims: has("swim"), climbs: has("climb"), clings: move.clings };
+};
+
 /** The regions of its scene that matter to this creature's walk, at the height it stands. */
-export function patchesFor(doc: any): Patch[] {
+export function patchesFor(doc: any, gait: Gait = gaitOf(doc)): Patch[] {
   const scene = doc?.parent;
   const V = (globalThis as any).CONST?.REGION_VISIBILITY ?? {};
   const sys = doc?.actor?.system ?? {};
@@ -87,9 +115,11 @@ export function patchesFor(doc: any): Patch[] {
     const effects: any[] = [];
     for (const b of r.behaviors ?? []) {
       if (b.disabled) continue;
+      if (b.type === "dnd5e.difficultTerrain" && atHome(listOf(b.system?.types).map(String), gait))
+        continue;
       try {
         const got = b.system?._getTerrainEffects?.(doc, {
-          action: doc.movementAction ?? "walk",
+          action: gait.aloft ? "fly" : (doc.movementAction ?? "walk"),
           teleport: false,
         });
         effects.push(...(got ?? []));
@@ -99,7 +129,9 @@ export function patchesFor(doc: any): Patch[] {
     }
     const fromSpell = Boolean(r.flags?.dnd5e?.activity);
     const shown = fromSpell || [V.ALWAYS ?? 2, V.OBSERVER ?? 3].includes(r.visibility);
-    const danger = (!isPc || shown) && dangerous(areaFacts(r, doc), who);
+    // Lava does not reach up to a flier; a cloud of poison may.
+    const danger =
+      (!isPc || shown) && !(gait.aloft && !fromSpell) && dangerous(areaFacts(r, doc), who);
     if (!effects.length && !danger) continue;
     out.push({
       name: String(r.name ?? ""),
