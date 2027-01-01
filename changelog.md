@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.5
+
+- **Old opportunity-attack areas are cleared away.** Gambit's Premades gives every combatant a map region named "OA Region" in each fight and leaves some behind, and they piled up on the scene. They are deleted when the world loads, when a scene is shown or activated, and as a fight starts and ends; each creature keeps the one it is using. A setting turns this off.
+- A creature that is stunned or otherwise unable to act no longer takes over as leader while another can.
+
 ## 0.15.4
 
 - **Leaders choose their targets like a veteran.** First whoever does great harm and can take little, then whoever heals the others, then whoever hinders them, and those in heavy armour last. They stay on one until it is down, and go back to it if it is healed. They judge by armour, weapons in hand and what each character has been seen to do.

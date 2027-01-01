@@ -86,6 +86,7 @@ function candidate(t: any): Candidate {
     hpMax: Number(sys.attributes?.hp?.max) || 0,
     tongues: tonguesOf(sys.traits?.languages),
     set: set === "yes" || set === "no" ? set : undefined,
+    helpless: has(t, "incapacitated", "paralyzed", "stunned", "unconscious", "petrified"),
   };
 }
 

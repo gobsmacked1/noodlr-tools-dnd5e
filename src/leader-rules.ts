@@ -77,6 +77,8 @@ export interface Candidate {
   tongues: Tongues;
   /** The Gamemaster's word on its token: it leads, or never does. */
   set?: "yes" | "no";
+  /** It can do nothing at the moment (stunned, held by a Hypnotic Pattern). */
+  helpless?: boolean;
 }
 
 /** Challenge rating counts most, then wits (Intelligence and Charisma), then hit points. */
@@ -97,7 +99,10 @@ export function elect(band: Candidate[], random: () => number = Math.random): st
       ),
   );
   const chosen = able.filter((c) => c.set === "yes");
-  const pool = chosen.length ? chosen : able;
+  const willing = chosen.length ? chosen : able;
+  // Nobody takes over who cannot act, while there is another (one who leads already keeps the role).
+  const awake = willing.filter((c) => !c.helpless);
+  const pool = awake.length ? awake : willing;
   if (!pool.length) return null;
   const top = Math.max(...pool.map((c) => standing(c, band)));
   const equals = pool.filter((c) => standing(c, band) > top - 1e-9);

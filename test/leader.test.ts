@@ -79,6 +79,9 @@ test("who cannot lead, and the Gamemaster's word", () => {
   assert.equal(elect([lone, boss, warrior]), "boss", "nobody understands it");
   assert.equal(elect([{ ...captain, set: "no" }, boss, warrior]), "boss");
   assert.equal(elect([captain, boss, { ...warrior, set: "yes" }]), "warrior");
+  const held = { ...captain, helpless: true };
+  assert.equal(elect([held, hexer, boss]), "hexer", "nobody takes over who cannot act");
+  assert.equal(elect([held, { ...boss, helpless: true }]), "captain", "unless none of them can");
   const twins = ["a", "b", "c"].map((id) => ({ ...warrior, id }));
   assert.equal(
     elect(twins, () => 0),
