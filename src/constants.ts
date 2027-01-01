@@ -11,6 +11,7 @@ export const SETTINGS = {
   npcRoles: "npcRoles",
   npcNotes: "npcNotes",
   npcLeaders: "npcLeaders",
+  tidyAreas: "tidyAreas",
 } as const;
 
 /** Fast and inexpensive: NPC turns call a model far more often than conversation does. */

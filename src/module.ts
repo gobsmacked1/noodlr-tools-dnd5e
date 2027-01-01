@@ -37,6 +37,7 @@ import { roleOf } from "./snapshot";
 import { registerSettings } from "./settings";
 import { registerSocial } from "./social";
 import { PC_SYSTEM } from "./prompt";
+import { watchLeftovers } from "./tidy";
 import { playTurn, readTurn, takeTurn } from "./turn";
 
 const FIGHT_FLAGS = [
@@ -111,6 +112,7 @@ Hooks.once("ready", () => {
   watchRoles();
   watchCommands();
   watchDeeds();
+  watchLeftovers();
   watchLeaders(tellNews);
   // The first canvasReady of a session fires before `ready`, and right after `ready` this client may
   // not yet count as the active GM: set the active scene's door DCs a few seconds in.

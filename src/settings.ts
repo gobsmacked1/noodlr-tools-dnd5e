@@ -73,6 +73,14 @@ export function registerSettings(): void {
     type: Boolean,
     default: true,
   });
+  game.settings.register(MODULE_ID, SETTINGS.tidyAreas, {
+    name: "NOODLR_TOOLS.Settings.TidyAreas.Name",
+    hint: "NOODLR_TOOLS.Settings.TidyAreas.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+  });
   game.settings.register(MODULE_ID, SETTINGS.ambushLaunch, {
     scope: "world",
     config: false,
@@ -96,6 +104,8 @@ export async function markLaunchPass(launch: string): Promise<void> {
 }
 
 export const npcTurnsOn = (): boolean => Boolean(game.settings.get(MODULE_ID, SETTINGS.npcTurns));
+
+export const tidyOn = (): boolean => Boolean(game.settings.get(MODULE_ID, SETTINGS.tidyAreas));
 
 export const leadersOn = (): boolean => Boolean(game.settings.get(MODULE_ID, SETTINGS.npcLeaders));
 
