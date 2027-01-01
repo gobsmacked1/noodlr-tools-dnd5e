@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.6
+
+- An ability that spends another feature's uses (Land's Aid and Wild Shape) is no longer offered when none are left.
+
 ## 0.15.5
 
 - **Old opportunity-attack areas are cleared away.** Gambit's Premades gives every combatant a map region named "OA Region" in each fight and leaves some behind, and they piled up on the scene. They are deleted when the world loads, when a scene is shown or activated, and as a fight starts and ends; each creature keeps the one it is using. A setting turns this off.

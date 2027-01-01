@@ -89,9 +89,27 @@ export function castThrough(item: any, actor: any): any | null {
   return actor?.items?.get?.(m[1])?.system?.activities?.get?.(m[2]) ?? null;
 }
 
+/**
+ * Whether what it spends from another item is there: Land's Aid takes a use of Wild Shape, and a Druid was
+ * offered it with none left (2026-12-31). dnd5e refuses the use as well when that item is missing.
+ */
+function othersPay(activity: any): boolean {
+  const items = (activity.actor ?? activity.item?.actor)?.items;
+  for (const t of activity.consumption?.targets ?? []) {
+    if (!t?.target || !["itemUses", "material"].includes(t.type)) continue;
+    const from = items?.get?.(t.target);
+    const has = t.type === "material" ? from?.system?.quantity : from?.system?.uses?.value;
+    // A cost that is a formula counts as one.
+    const cost = Number(t.value);
+    if ((Number(has) || 0) < (Number.isFinite(cost) ? cost : 1)) return false;
+  }
+  return true;
+}
+
 /** Whether the sheet still has what this activity spends: uses, item uses, a spell slot. */
 export function hasResources(activity: any, cast: any = null): boolean {
   const item = activity.item;
+  if (!othersPay(activity)) return false;
   if (!usesLeft(activity.uses) || !usesLeft(item?.system?.uses)) return false;
   if (item?.type !== "spell") return true;
   if (cast) return usesLeft(cast.uses) && usesLeft(cast.item?.system?.uses);

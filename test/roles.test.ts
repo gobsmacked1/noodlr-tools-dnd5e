@@ -184,6 +184,22 @@ test("a stat block's spell is paid for by its feature; a character casts what is
   assert.equal(isReady(spell(0), mage), true);
 });
 
+test("what an option spends from another item has to be there", () => {
+  const shape = { system: { uses: { max: 2, value: 1 } } };
+  const flask = { system: { quantity: 0 } };
+  const actor = { items: new Map<string, any>(Object.entries({ shape, flask })) };
+  const use = (...targets: any[]) =>
+    hasResources({ actor, item: { type: "feat", system: {} }, consumption: { targets } });
+  assert.equal(use({ type: "itemUses", target: "shape", value: "1" }), true);
+  assert.equal(use({ type: "itemUses", target: "shape", value: "2" }), false, "Flurry costs more");
+  shape.system.uses.value = 0;
+  assert.equal(use({ type: "itemUses", target: "shape", value: "1" }), false);
+  assert.equal(use({ type: "itemUses", target: "gone", value: "1" }), false);
+  assert.equal(use({ type: "material", target: "flask", value: "1" }), false);
+  assert.equal(use({ type: "itemUses", target: "", value: "1" }), true, "its own: checked as ever");
+  assert.equal(use(), true);
+});
+
 test("damage averages and speeds", () => {
   assert.equal(averageOf("2d6 + 3"), 10);
   assert.equal(averageOf("1d8 - 1"), 3.5);
