@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.0
+
+- **Surprise (2024 rules).** As a fight starts, whoever has noticed no foe, and has nobody within 30 feet who could warn them, rolls initiative with disadvantage. It works both ways: a party that sneaks up catches its foes off guard, and creatures in hiding catch the party. Noticing is the table's own detection, with Stealthy's Stealth against passive Perception. Needs Noodlr 0.20.0; a setting turns it off.
+- **Creatures open doors in a fight.** One closed door a turn, as part of the walk, for those with hands or wits enough. Locked and secret doors still hold them.
+
 ## 0.15.6
 
 - An ability that spends another feature's uses (Land's Aid and Wild Shape) is no longer offered when none are left.

@@ -37,6 +37,7 @@ import { roleOf } from "./snapshot";
 import { registerSettings } from "./settings";
 import { registerSocial } from "./social";
 import { PC_SYSTEM } from "./prompt";
+import { markSurprised } from "./surprise";
 import { watchLeftovers } from "./tidy";
 import { playTurn, readTurn, takeTurn } from "./turn";
 
@@ -80,7 +81,9 @@ Hooks.once("ready", () => {
     warn("noodlr 0.15.0 or later is needed; NPC turns stay on noodlr's turn timer");
     return;
   }
-  if (api.combat.registerTurnController({ id: MODULE_ID, takeTurn }))
+  if (
+    api.combat.registerTurnController({ id: MODULE_ID, takeTurn, beforeInitiative: markSurprised })
+  )
     log("ready to play NPC turns");
   if (!api.memory?.recall) log("noodlr 0.17.0 or later lets NPCs read their Gamemaster notes");
   if (!registerOutcomes(api))

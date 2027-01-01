@@ -6,6 +6,8 @@
 
 import { overlaps, stands } from "../reach";
 import { type Field, bestWithin, cut, fieldFrom, nearestGood, wayTo } from "./field";
+import { log, warn } from "../constants";
+import { doorBetween, stepKey, worksDoors } from "./doorway";
 import { type Cell, type Grid, key } from "./grid";
 
 /** How far off its square a token may stand and still count as on it (less than half a square). */
@@ -34,6 +36,51 @@ interface Ground {
   field: Field;
   stand: (c: Cell) => boolean;
   centre: (c: Cell) => { x: number; y: number };
+  /** Closed doors it may open on its way, by the step that goes through them. */
+  doors: Map<string, any>;
+}
+
+/** The fight on this scene, if one is under way. */
+const fightOn = (scene: any): any =>
+  game.combats?.find?.((c: any) => c.started && (c.scene?.id ?? scene.id) === scene.id) ?? null;
+
+/** In which turn each creature last opened a door: one a turn is free, a second is not. */
+const opened = new Map<string, string>();
+const turnOf = (doc: any): string | null => {
+  const c = fightOn(doc.parent);
+  const inIt = c?.combatants?.some?.((x: any) => x.tokenId === doc.id);
+  return inIt ? `${c.id}:${c.round}:${c.turn}` : null;
+};
+
+/** Whether it may open a door now: in a fight, able to work a latch, and not done so this turn. */
+function opensDoors(doc: any): boolean {
+  const a = doc.actor;
+  if (!a || !fightOn(doc.parent)) return false;
+  const now = turnOf(doc);
+  if (now && opened.get(String(doc.id)) === now) return false;
+  if (a.type === "character") return true;
+  return worksDoors({
+    int: Number(a.system?.abilities?.int?.value) || 0,
+    type: String(a.system?.details?.type?.value ?? ""),
+    armed: [...(a.items ?? [])].some(
+      (i: any) => i.type === "weapon" && i.system?.equipped && i.system?.type?.value !== "natural",
+    ),
+  });
+}
+
+async function openDoor(doc: any, wall: any): Promise<boolean> {
+  const now = turnOf(doc);
+  if (now && opened.get(String(doc.id)) === now) return false;
+  const OPEN = (globalThis as any).CONST?.WALL_DOOR_STATES?.OPEN ?? 1;
+  try {
+    if (wall.ds !== OPEN) await wall.update({ ds: OPEN });
+  } catch (err) {
+    warn(`${doc.name}: could not open a door:`, err);
+    return false;
+  }
+  if (now) opened.set(String(doc.id), now);
+  log(`${doc.name}: opens a door`);
+  return wall.ds === OPEN;
 }
 
 /** Whether dnd5e stops walks at other creatures (its "movement automation" setting). */
@@ -62,6 +109,21 @@ export function groundOf(doc: any, horizon = HORIZON): Ground | null {
     edges = { scene: scene.id, w, h, map: new Map() };
   const known = edges.map;
   const move = (CONFIG as any).Canvas?.polygonBackends?.move;
+  const doors = new Map<string, any>();
+  const D = (globalThis as any).CONST ?? {};
+  // What stops a walk: every wall but the open doors. A closed door in sight may be opened.
+  const walls = opensDoors(doc)
+    ? [...(scene.walls ?? [])]
+        .filter((x: any) => x.move !== (D.WALL_MOVEMENT_TYPES?.NONE ?? 0))
+        .filter((x: any) => !(x.door && x.ds === (D.WALL_DOOR_STATES?.OPEN ?? 1)))
+        .map((x: any) => ({
+          c: x.c,
+          wall: x,
+          openable:
+            x.door === (D.WALL_DOOR_TYPES?.DOOR ?? 1) && x.ds === (D.WALL_DOOR_STATES?.CLOSED ?? 0),
+        }))
+    : [];
+  const canOpen = walls.some((x) => x.openable);
   const grid: Grid = {
     cols: Math.ceil((Number(scene.dimensions?.width) || 0) / g),
     rows: Math.ceil((Number(scene.dimensions?.height) || 0) / g),
@@ -71,6 +133,14 @@ export function groundOf(doc: any, horizon = HORIZON): Ground | null {
       if (v === undefined) {
         v = Boolean(move?.testCollision?.(centre(a), centre(b), { type: "move", mode: "any" }));
         known.set(k, v);
+      }
+      // Straight through a doorway only: nobody rounds a door post.
+      if (v && canOpen && (a.i === b.i || a.j === b.j)) {
+        const door = doorBetween(centre(a), centre(b), walls);
+        if (door) {
+          doors.set(stepKey(a, b), door.wall);
+          return false;
+        }
       }
       return v;
     },
@@ -118,6 +188,7 @@ export function groundOf(doc: any, horizon = HORIZON): Ground | null {
     g,
     ft,
     centre,
+    doors,
     stand: (c) => onMap(c) && !on(others, c),
     field: fieldFrom(grid, start, horizon, (c) => (outside || onMap(c)) && !barred(c)),
   };
@@ -164,6 +235,18 @@ export function feetToStrike(
 async function walk(gr: Ground, path: Cell[]): Promise<number> {
   if (path.length < 2) return 0;
   const { doc, g } = gr;
+  // A closed door on the way: up to it, open it, and on with what is left of the walk.
+  const k = path.findIndex((c, n) => n > 0 && gr.doors.has(stepKey(path[n - 1], c)));
+  if (k > 0) {
+    const step = stepKey(path[k - 1], path[k]);
+    const walked = await walk(gr, path.slice(0, k));
+    const now = { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
+    if (key(now) !== key(path[k - 1])) return walked;
+    const door = gr.doors.get(step);
+    if (!(await openDoor(doc, door))) return walked;
+    gr.doors.delete(step);
+    return walked + (await walk(gr, path.slice(k - 1)));
+  }
   const points = path.slice(1).map((c) => ({ x: c.i * g, y: c.j * g }));
   // The way was planned around everyone who bars it; dnd5e's own test would also stop at the fallen.
   const go = (to: { x: number; y: number }[], extra: object = {}) =>
