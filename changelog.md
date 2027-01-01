@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.0
+
+- **Ground that slows.** Difficult terrain, as the map's regions have it, costs double in every walk, and so does squeezing through another creature's space. Creatures go round it when that is shorter.
+- **Ground that hurts.** Creatures and exploring parties keep out of the lasting areas of harmful spells, and out of regions named for a danger (lava, fire, spikes, a pit, a trap), cross them only when there is no other way, and never stop in them. Creatures know their own ground; characters avoid only what their players can see. Mindless undead, constructs, oozes and plants do not care, nor does anyone immune to the damage.
+- Creatures open doors that have Perceptive's keyhole wall over them.
+
 ## 0.16.0
 
 - **Surprise (2024 rules).** As a fight starts, whoever has noticed no foe, and has nobody within 30 feet who could warn them, rolls initiative with disadvantage. It works both ways: a party that sneaks up catches its foes off guard, and creatures in hiding catch the party. Noticing is the table's own detection, with Stealthy's Stealth against passive Perception. Needs Noodlr 0.20.0; a setting turns it off.

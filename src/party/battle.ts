@@ -71,7 +71,13 @@ function opensDoors(doc: any): boolean {
   });
 }
 
-async function openDoor(doc: any, wall: any): Promise<boolean> {
+/** Open a door, and wait until the way from `a` to `b` is clear (other modules move walls of their own). */
+async function openDoor(
+  doc: any,
+  wall: any,
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+): Promise<boolean> {
   const now = turnOf(doc);
   if (now && opened.get(String(doc.id)) === now) return false;
   const OPEN = (globalThis as any).CONST?.WALL_DOOR_STATES?.OPEN ?? 1;
@@ -83,7 +89,14 @@ async function openDoor(doc: any, wall: any): Promise<boolean> {
   }
   if (now) opened.set(String(doc.id), now);
   log(`${doc.name}: opens a door`);
-  return wall.ds === OPEN;
+  const move = (CONFIG as any).Canvas?.polygonBackends?.move;
+  for (let n = 0; n < 10; n++) {
+    edges = null;
+    if (!move?.testCollision?.(a, b, { type: "move", mode: "any" })) return true;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  warn(`${doc.name}: opened a door, and something else still bars the way`);
+  return false;
 }
 
 /** Whether dnd5e stops walks at other creatures (its "movement automation" setting). */
@@ -119,6 +132,9 @@ export function groundOf(doc: any, horizon = HORIZON): Ground | null {
     ? [...(scene.walls ?? [])]
         .filter((x: any) => x.move !== (D.WALL_MOVEMENT_TYPES?.NONE ?? 0))
         .filter((x: any) => !(x.door && x.ds === (D.WALL_DOOR_STATES?.OPEN ?? 1)))
+        // Perceptive lays a wall of its own over a door, for its keyhole, and moves it away when the door
+        // opens: a Flumph sat behind one all night (2027-01-01).
+        .filter((x: any) => !x.flags?.perceptive?.isLockpeekingWallFlag)
         .map((x: any) => ({
           c: x.c,
           wall: x,
@@ -261,7 +277,7 @@ async function walk(gr: Ground, path: Cell[]): Promise<number> {
     const now = { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
     if (key(now) !== key(path[k - 1])) return walked;
     const door = gr.doors.get(step);
-    if (!(await openDoor(doc, door))) return walked;
+    if (!(await openDoor(doc, door, gr.centre(path[k - 1]), gr.centre(path[k])))) return walked;
     gr.doors.delete(step);
     return walked + (await walk(gr, path.slice(k - 1)));
   }
