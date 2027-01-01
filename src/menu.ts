@@ -136,6 +136,8 @@ export interface NpcSnap {
   active?: string[];
   /** It starts its turn prone and stands up first. */
   stands?: boolean;
+  /** The dangerous ground it stands on ("Wall of Fire"). */
+  danger?: string;
   /** Weapons on the sheet it cannot use now (a bow behind a shield, no arrows): said, or it tries. */
   unusable?: string[];
   creatures: CreatureSnap[];
@@ -520,6 +522,10 @@ export function describeMenu(npc: NpcSnap): string {
   if (npc.concentrating)
     lines.push(
       `You are concentrating on ${npc.concentrating}: another concentration spell would end it.`,
+    );
+  if (npc.danger)
+    lines.push(
+      `You stand in danger (${npc.danger}): get out of it this turn, whatever else you do; any walk you take ends clear of it.`,
     );
   if (npc.active?.length) lines.push(`Already at work on you: ${npc.active.join(", ")}.`);
   lines.push("", "Creatures you can see (distance now):");

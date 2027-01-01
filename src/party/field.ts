@@ -10,33 +10,75 @@ export interface Field {
   cells: Cell[];
 }
 
-/** Every cell within `limit` steps of `start`, nearest first. `pass` says whether a cell can be crossed. */
+/** What a step onto a cell takes of its movement, and how much of a detour it is worth to avoid it. */
+export interface Weight {
+  cost: number;
+  risk: number;
+}
+
+/**
+ * Every cell within `limit` steps of `start`, the ones best walked to first: by the movement they take,
+ * and the danger on the way. `steps` is the movement alone, in squares. `pass` says whether a cell can be
+ * crossed.
+ */
 export function fieldFrom(
   g: Grid,
   start: Cell,
   limit: number,
   pass: (c: Cell) => boolean = () => true,
+  weigh: (c: Cell) => Weight = () => ({ cost: 1, risk: 0 }),
 ): Field {
   const steps = new Map([[key(start), 0]]);
   const from = new Map<string, Cell | null>([[key(start), null]]);
-  const cells = [start];
-  let edge = [start];
-  for (let d = 1; edge.length && d <= limit; d++) {
-    const next: Cell[] = [];
-    for (const c of edge)
-      for (const n of neighbours(g, c)) {
-        const k = key(n);
-        if (steps.has(k) || !pass(n)) continue;
-        steps.set(k, d);
-        from.set(k, c);
-        next.push(n);
+  const total = new Map([[key(start), 0]]);
+  const cells: Cell[] = [];
+  const done = new Set<string>();
+  const costs = new Map<string, Weight | null>();
+  const weightOf = (c: Cell): Weight | null => {
+    const k = key(c);
+    let w = costs.get(k);
+    if (w === undefined) {
+      w = pass(c) ? weigh(c) : null;
+      costs.set(k, w);
+    }
+    return w;
+  };
+  // Waiting cells by total weight, in quarters of a square: equal ones first come, first served.
+  const shelf = new Map<number, Cell[]>([[0, [start]]]);
+  const at = (x: number) => Math.round(x * 4);
+  for (let w = 0, left = 1; left > 0; w++) {
+    const here = shelf.get(w);
+    if (!here) continue;
+    for (let n = 0; n < here.length; n++) {
+      const c = here[n];
+      left--;
+      const k = key(c);
+      if (done.has(k) || at(total.get(k)!) !== w) continue;
+      done.add(k);
+      cells.push(c);
+      for (const next of neighbours(g, c)) {
+        const nk = key(next);
+        if (done.has(nk)) continue;
+        const weight = weightOf(next);
+        if (!weight || !Number.isFinite(weight.cost)) continue;
+        const walked = steps.get(k)! + weight.cost;
+        if (walked > limit) continue;
+        const sum = total.get(k)! + Math.max(0.25, weight.cost + weight.risk);
+        if (sum >= (total.get(nk) ?? Infinity) - 1e-9) continue;
+        total.set(nk, sum);
+        steps.set(nk, walked);
+        from.set(nk, c);
+        const s = at(sum);
+        const row = shelf.get(s);
+        if (row) row.push(next);
+        else shelf.set(s, [next]);
+        left++;
       }
-    cells.push(...next);
-    edge = next;
+    }
+    shelf.delete(w);
   }
   return { steps, from, cells };
 }
-
 /** The walk from the field's start to `goal`, both included. */
 export function wayTo(f: Field, goal: Cell): Cell[] {
   const path: Cell[] = [];
@@ -44,9 +86,13 @@ export function wayTo(f: Field, goal: Cell): Cell[] {
   return path;
 }
 
-/** The first `budget` steps of a walk, backed off to the last cell where the creature can stand. */
-export function cut(path: Cell[], budget: number, stand: (c: Cell) => boolean): Cell[] {
-  const out = path.slice(0, Math.max(0, Math.floor(budget)) + 1);
+/**
+ * As much of a walk as `budget` squares of movement pay for, backed off to the last cell where the creature
+ * can stand. `f` is the field the walk comes from; without it every step costs one.
+ */
+export function cut(path: Cell[], budget: number, stand: (c: Cell) => boolean, f?: Field): Cell[] {
+  const spent = (c: Cell, n: number) => (f ? (f.steps.get(key(c)) ?? Infinity) : n);
+  const out = path.filter((c, n) => n === 0 || spent(c, n) <= Math.floor(budget) + 1e-6);
   while (out.length > 1 && !stand(out[out.length - 1])) out.pop();
   return out;
 }
@@ -72,8 +118,7 @@ export function bestWithin(
   let best = f.cells[0];
   let low = score(best);
   for (const c of f.cells) {
-    if ((f.steps.get(key(c)) ?? Infinity) > budget) break;
-    if (!stand(c)) continue;
+    if ((f.steps.get(key(c)) ?? Infinity) > budget || !stand(c)) continue;
     const s = score(c);
     if (s < low - 1e-6) {
       best = c;

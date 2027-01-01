@@ -12,6 +12,7 @@
 import { describePc, knowsLanguage } from "./banter";
 import { MODULE_ID, SETTINGS, log } from "./constants";
 import { loreParagraph, loreWithin } from "./lore";
+import { leadsIntoDanger } from "./party/terrain";
 import { nearestFree, wallBetween } from "./reach";
 import { npcModel } from "./settings";
 import { shownName, speakerFor } from "./social";
@@ -250,7 +251,7 @@ async function walk(npc: any): Promise<void> {
         : home;
   } else want = wanderTarget(home, g, RADIUS, Math.random);
   const dest = nearestFree(npc, want);
-  if (!dest || (dest.x === npc.x && dest.y === npc.y)) return;
+  if (!dest || (dest.x === npc.x && dest.y === npc.y) || leadsIntoDanger(npc, dest)) return;
   await Promise.race([npc.move({ x: dest.x, y: dest.y }), sleep(10_000)]);
 }
 

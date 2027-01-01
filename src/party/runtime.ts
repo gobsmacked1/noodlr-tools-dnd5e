@@ -9,6 +9,7 @@
 import { nearestFree, overlaps, stands } from "../reach";
 import { type Heading, extendTrail, marchingSlots } from "./explore";
 import { fieldFrom, wayTo } from "./field";
+import { terrainOf } from "./terrain";
 import { type Cell, type Grid, distances, key, neighbours, route } from "./grid";
 
 const SIGHT_SQUARES = 12;
@@ -42,6 +43,13 @@ const cellOf = (f: Frame, doc: any): Cell => {
   const at = stands(doc);
   return { i: Math.round((at.x - f.x0) / f.g), j: Math.round((at.y - f.y0) / f.g) };
 };
+
+/** The same ground, with the squares this creature knows to be dangerous closed to it (but not once in one). */
+function safeGrid(doc: any, f: Frame, grid: Grid): Grid {
+  const land = terrainOf(doc, (c) => centreOf(f, c));
+  const bad = (c: Cell) => Boolean(land.danger(c)) || land.cost(c) === Infinity;
+  return { ...grid, blocked: (a, b) => grid.blocked(a, b) || (bad(b) && !bad(a)) };
+}
 
 // One grid per scene; a step's answer is cached until a wall or door changes.
 let cached: { scene: string; grid: Grid; edges: Map<string, boolean> } | null = null;
@@ -212,7 +220,7 @@ export async function leaderStep(
   if (!doc || !scene) return { kind: "error", reason: "no token of mine on this scene" };
   if (fightOn(scene)) return { kind: "fight" };
   const f = frame(scene);
-  const grid = gridOf(scene);
+  const grid = safeGrid(doc, f, gridOf(scene));
   const me = cellOf(f, doc);
   if (!trail.length || key(trail.at(-1)!) !== key(me)) trail.push(me);
   const view = look(scene, doc);
@@ -396,7 +404,7 @@ export async function followTrail(
   const scene = C()?.scene;
   if (!doc || !scene || !leaderTrail.length || fightOn(scene)) return 0;
   const f = frame(scene);
-  const grid = gridOf(scene);
+  const grid = safeGrid(doc, f, gridOf(scene));
   const target = marchingSlots(leaderTrail, slot).at(-1)!;
   const path = route(grid, cellOf(f, doc), target);
   return path ? walkPath(doc, f, path, 30) : 0;
@@ -408,7 +416,7 @@ export async function goTo(cell: Cell, tokenId?: string): Promise<number> {
   const scene = C()?.scene;
   if (!doc || !scene || fightOn(scene)) return 0;
   const f = frame(scene);
-  const path = route(gridOf(scene), cellOf(f, doc), cell);
+  const path = route(safeGrid(doc, f, gridOf(scene)), cellOf(f, doc), cell);
   return path ? walkPath(doc, f, path, 30) : 0;
 }
 

@@ -437,6 +437,7 @@ export function snapshot(
     concentrating: spell || undefined,
     active: sheet.active.length ? sheet.active : undefined,
     stands: prone || undefined,
+    danger: ground?.danger ?? undefined,
     unusable: sheet.unusable,
     creatures: creatureSnaps,
     canHelp:

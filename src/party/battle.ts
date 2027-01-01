@@ -9,6 +9,7 @@ import { type Field, bestWithin, cut, fieldFrom, nearestGood, wayTo } from "./fi
 import { log, warn } from "../constants";
 import { doorBetween, stepKey, worksDoors } from "./doorway";
 import { type Cell, type Grid, key } from "./grid";
+import { RISK, terrainOf } from "./terrain";
 
 /** How far off its square a token may stand and still count as on it (less than half a square). */
 export const OFF_SQUARE_FT = 2;
@@ -38,6 +39,8 @@ interface Ground {
   centre: (c: Cell) => { x: number; y: number };
   /** Closed doors it may open on its way, by the step that goes through them. */
   doors: Map<string, any>;
+  /** What makes the square it stands on dangerous, or null. */
+  danger: string | null;
 }
 
 /** The fight on this scene, if one is under way. */
@@ -183,14 +186,29 @@ export function groundOf(doc: any, horizon = HORIZON): Ground | null {
       (c.i + w) * g <= r.x + r.width + 1 &&
       (c.j + h) * g <= r.y + r.height + 1);
   const outside = !onMap(start);
+  const land = terrainOf(doc, centre);
+  // Another creature's space is difficult ground to whoever squeezes through it (dnd5e's own answer).
+  const crowded = (c: Cell): boolean =>
+    Boolean(
+      systemBlocks &&
+      doc.object &&
+      on(others, c) &&
+      systemBlocks.isOccupiedGridSpaceDifficult?.({ i: c.j, j: c.i, k }, doc.object),
+    );
+  const weigh = (c: Cell) => {
+    const cost = land.cost(c);
+    return { cost: cost < 2 && crowded(c) ? cost + 1 : cost, risk: land.danger(c) ? RISK : 0 };
+  };
   return {
     doc,
     g,
     ft,
     centre,
     doors,
-    stand: (c) => onMap(c) && !on(others, c),
-    field: fieldFrom(grid, start, horizon, (c) => (outside || onMap(c)) && !barred(c)),
+    danger: land.danger(start),
+    // Nobody ends a walk where it hurts.
+    stand: (c) => onMap(c) && !on(others, c) && !land.danger(c),
+    field: fieldFrom(grid, start, horizon, (c) => (outside || onMap(c)) && !barred(c), weigh),
   };
 }
 
@@ -274,8 +292,11 @@ async function walk(gr: Ground, path: Cell[]): Promise<number> {
     for (let k = cut + 1; k < path.length && onSquare() && here() === k - 1; k++) await go(spot(k));
   }
   const at = here();
-  const end = { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
-  return (at >= 0 ? at : (gr.field.steps.get(key(end)) ?? path.length - 1)) * gr.ft;
+  const end =
+    at >= 0 ? path[at] : { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
+  // What it took of its movement: more than the squares it crossed, over difficult ground.
+  const spent = gr.field.steps.get(key(end)) ?? path.length - 1;
+  return Math.max(0, spent - (gr.field.steps.get(key(path[0])) ?? 0)) * gr.ft;
 }
 
 /** Whether nobody in `watchers` has a line of sight to it where it stands now. */
@@ -303,7 +324,7 @@ export async function walkToStrike(
   const target = goal
     ? goal.cell
     : bestWithin(gr.field, budget, gr.stand, (c) => feet(gr, c, other));
-  return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand));
+  return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand, gr.field));
 }
 
 /**
@@ -322,7 +343,7 @@ export async function walkAway(
   const fits = (c: Cell) =>
     gr.stand(c) && (!keep || strikes(gr, c, keep.target, keep.rangeFt, keep.melee));
   const target = bestWithin(gr.field, budget, fits, (c) => -feet(gr, c, other));
-  return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand));
+  return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand, gr.field));
 }
 
 /** Whether nobody in `watchers` has a line of sight to a creature of this size standing on `c`. */
@@ -415,8 +436,8 @@ export async function runForEdge(doc: any, speedFt: number): Promise<number | nu
   const out = wayOut(doc);
   if (!out) return null;
   const { gr, path } = out;
-  const walked = await walk(gr, cut(path, Math.floor(speedFt / gr.ft), gr.stand));
-  return Math.max(0, (path.length - 1) * gr.ft - walked);
+  const walked = await walk(gr, cut(path, Math.floor(speedFt / gr.ft), gr.stand, gr.field));
+  return Math.max(0, (gr.field.steps.get(key(path.at(-1)!)) ?? path.length - 1) * gr.ft - walked);
 }
 
 /** The same for a player's own token, or a token named by id, from another client's script. */
