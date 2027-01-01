@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.0
+
+- **Creatures fly.** Those quicker in the air than on foot go over creatures and bad ground, come down to strike, shoot from where they are, and end their turn out of reach when nobody is close. They keep under the ceiling of the map's level. Distances count height everywhere: a sword does not reach what is twenty feet up, a bow does.
+- **Falls.** With no Gamemaster online, a creature or character that can no longer stay in the air comes down and takes the damage dnd5e rolls for it.
+- **Spider Climb** takes a creature up any wall it touches. **Burrowers** go under creatures and dangers, at their burrowing speed. **Anyone jumps** a pit or a strip of fire, as far as their Strength allows, half as far without a run-up.
+- Water does not slow swimmers, nor rocks and slopes climbers, where the map says what kind of difficult terrain it is.
+
 ## 0.17.0
 
 - **Ground that slows.** Difficult terrain, as the map's regions have it, costs double in every walk, and so does squeezing through another creature's space. Creatures go round it when that is shorter.
