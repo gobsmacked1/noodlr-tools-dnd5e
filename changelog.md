@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.0
+
+- **The night's rest.** With no human Gamemaster at the table and the game running, everyone on the active scene takes an 8-hour long rest when the game clock strikes one in the morning. Not during a fight, with a hostile within 60 feet, on dangerous ground, or within 16 hours of the last long rest: then it is tried again every ten minutes of game time until it can be done. It needs a game clock that runs, such as Calendaria's. A setting turns it off.
+- **A long rest is eight hours for everyone.** The shorter rests of elves and warforged are gone again.
+- **Exhaustion can kill.** A character who goes without a long rest for six days reaches the sixth level and dies. The Undo in the action ledger takes it back.
+
 ## 0.22.0
 
 - **Everyone rests.** With no human Gamemaster, a rest one player asks for moves the clock on for everybody, and every creature on the scene rests, hostiles too. The other players are asked whether their character rests and whether to spend hit dice; without an answer in 30 seconds it rests and keeps them. Not while a fight is on, here or wherever one of the players' characters is in one.

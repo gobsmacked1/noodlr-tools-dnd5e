@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 (globalThis as any).Hooks ??= { on() {}, once() {} };
-const { hoursNeeded, notDue, noted, shortsToday, undoOf, unsafe, weariness } =
+const { lastNight, notDue, noted, shortsToday, undoOf, unsafe, weariness } =
   await import("../src/rests");
 
 const H = 3600;
@@ -17,14 +17,18 @@ test("no rest in hostile territory", () => {
   assert.match(unsafe({ ...calm, dying: ["Bo"] })!, /Bo is dying/);
 });
 
-test("how long a long rest takes: elves trance", () => {
-  assert.equal(hoursNeeded(["Darkvision", "Trance"]), 4);
-  assert.equal(hoursNeeded([], "High Elf"), 4);
-  assert.equal(hoursNeeded([], "Half-Elf"), 8);
-  assert.equal(hoursNeeded([], "Dwarf"), 8);
-  assert.equal(hoursNeeded(["Sentry's Rest"]), 6);
+test("when it last struck one in the morning", () => {
+  const day = 24 * H;
+  const at = (hour: number, minute = 0) => ({ hour, minute, second: 0 });
+  const now = 10 * day;
+  assert.equal(lastNight(now, at(1)), now, "on the stroke");
+  assert.equal(lastNight(now, at(1, 10)), now - 600);
+  assert.equal(lastNight(now, at(0, 59)), now - day + 60, "a minute to one: last night's");
+  assert.equal(lastNight(now, at(20)), now - 19 * H);
+  assert.equal(lastNight(now, at(2), { hoursPerDay: 20 }), now - H, "another world's day");
+  // Slept from one to nine, it is due again at one.
+  assert.equal(notDue("long", { hp: 5, log: { long: 9 * H } }, 25 * H), null);
 });
-
 test("who is due a rest: two short ones a day, a long one every sixteen hours", () => {
   const now = 100 * H;
   assert.equal(notDue("long", { hp: 5 }, now), null);

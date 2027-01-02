@@ -3,7 +3,8 @@
 // within 60 ft of the party's middle, harm from the surroundings.
 // The hours pass for everybody, so everybody on the scene rests, the hostiles too. A player whose character
 // is elsewhere in the world, or who would rather stay up, is asked; the clock moves on all the same. Two
-// short rests a day, none of them owed; a day without a long rest costs a level of exhaustion.
+// short rests a day, none of them owed; a day without a long rest costs a level of exhaustion, and the sixth
+// is death. At one in the morning everyone sleeps, asked or not. Eight hours for every species (user).
 // What a rest gives back is dnd5e's business, and Rest Recovery's where it is on. A human Gamemaster who is
 // there decides instead, as ever.
 
@@ -25,8 +26,9 @@ export const SHORT_RESTS = 2;
 const SAME_REST_MS = 120_000;
 /** How long a player has to say whether they rest too. */
 const JOIN_MS = 30_000;
-/** Automation tires nobody to death (level 6): that is for a Gamemaster. */
-export const MAX_WEARY = 5;
+/** When the night's rest comes by itself, and how long until it is tried again, in game time. */
+export const NIGHT_HOUR = 1;
+export const RETRY_S = 600;
 const HOUR = 3600;
 const DAY_H = 24;
 
@@ -38,20 +40,6 @@ export interface RestLog {
   shorts?: number[];
   /** Since when it has gone without a long rest, or without the last level of exhaustion for that. */
   awake?: number;
-}
-
-/** Who needs less than eight hours, by what the sheet calls it. */
-const LIGHT_SLEEPERS: [RegExp, number][] = [
-  [/^trance\b/i, 4],
-  [/^deathless nature\b/i, 4],
-  [/^sentry.s rest\b/i, 6],
-];
-
-/** Hours this creature's long rest takes; `names`: its features, `kin`: its species, or a stat block's tags. */
-export function hoursNeeded(names: string[], kin = ""): number {
-  const found = names.flatMap((n) => LIGHT_SLEEPERS.filter(([re]) => re.test(n)).map(([, h]) => h));
-  if (/\b(elf|eladrin|drow|shadar-kai)\b/i.test(kin) && !/\bhalf/i.test(kin)) found.push(4);
-  return found.length ? Math.min(...found) : 8;
 }
 
 export interface Dangers {
@@ -142,18 +130,6 @@ const restLog = (actor: any): RestLog => actor?.flags?.[MODULE_ID]?.rest ?? {};
 const worldNow = (): number => Number(game.time?.worldTime) || 0;
 const isDead = (actor: any): boolean =>
   Boolean(actor.statuses?.has?.("dead")) || Number(actor.system?.attributes?.death?.failure) >= 3;
-
-const needs = (actor: any): number =>
-  hoursNeeded(
-    [...(actor.items ?? [])].map((i: any) => String(i.name)),
-    actor.type === "character"
-      ? String(
-          [...(actor.items ?? [])].find((i: any) => i.type === "race")?.name ??
-            actor.system?.details?.race?.name ??
-            "",
-        )
-      : String(actor.system?.details?.type?.subtype ?? ""),
-  );
 
 /** The player at the table who plays this character: its own, or an owner who has no character set. */
 function playerOf(actor: any): any | null {
@@ -429,11 +405,31 @@ export async function restParty(tok: any, kind: RestKind, o: Asked = {}): Promis
   }
 }
 
+/** How long such a rest takes at this table: 8 hours and 1, unless dnd5e's rest variant says otherwise. */
+function restMinutes(kind: RestKind): number {
+  let variant = "normal";
+  try {
+    variant = String(game.settings.get("dnd5e", "restVariant") || "normal");
+  } catch {
+    // The setting is dnd5e's own; without it, the usual hours.
+  }
+  return (
+    Number((CONFIG as any).DND5E?.restTypes?.[kind]?.duration?.[variant]) ||
+    (kind === "long" ? 480 : 60)
+  );
+}
+
+const whyNot = (kind: RestKind, actor: any): string | null =>
+  notDue(
+    kind,
+    { hp: hpOf(actor), dead: isDead(actor), log: restLog(actor) },
+    worldNow(),
+    maxShorts(),
+  );
+
 async function rest(tok: any, kind: RestKind, o: Asked): Promise<Outcome> {
   const scene = tok.parent;
-  const shorts = maxShorts();
-  const due = (actor: any) =>
-    notDue(kind, { hp: hpOf(actor), dead: isDead(actor), log: restLog(actor) }, worldNow(), shorts);
+  const due = (actor: any) => whyNot(kind, actor);
   const deny = (why: string): never => {
     log(`${kind} rest denied: ${why}`);
     return refuse(why);
@@ -443,17 +439,7 @@ async function rest(tok: any, kind: RestKind, o: Asked): Promise<Outcome> {
   const mine = due(tok.actor);
   if (mine) deny(`${tok.name} cannot take a ${kind} rest: ${mine}.`);
 
-  let variant = "normal";
-  try {
-    variant = String(game.settings.get("dnd5e", "restVariant") || "normal");
-  } catch {
-    // The setting is dnd5e's own; without it, the usual hours.
-  }
-  const book = Number((CONFIG as any).DND5E?.restTypes?.[kind]?.duration?.[variant]);
-  const full = book || (kind === "long" ? 480 : 60);
-  // An elf's four hours are of the usual eight: of a gritty week, or an epic hour, the same share.
-  const minutesFor = (actor: any) => (kind === "long" ? (full * needs(actor)) / 8 : full);
-
+  const minutes = restMinutes(kind);
   // Who else is being played: asked, unless it would do them no good.
   const left: string[] = [];
   const rests = new Map<string, { t: any; dice: boolean }>();
@@ -467,7 +453,7 @@ async function rest(tok: any, kind: RestKind, o: Asked): Promise<Outcome> {
         due(t.actor) ??
         (t.parent.id === scene.id ? null : unsafe(dangersFor(t)) && "in no safe place");
       if (no) return void left.push(`${t.name} gets nothing from it: ${no}`);
-      const a = await askToJoin(playerOf(t.actor), String(t.name), kind, full / 60);
+      const a = await askToJoin(playerOf(t.actor), String(t.name), kind, minutes / 60);
       if (a === "no") left.push(`${t.name} stays up`);
       else rests.set(t.actor.uuid, { t, dice: a === "dice" });
     }),
@@ -477,8 +463,21 @@ async function rest(tok: any, kind: RestKind, o: Asked): Promise<Outcome> {
   const since = unsafe(dangersFor(tok));
   if (since) deny(since);
 
-  // As long as the one who needs most; a party of elves is up again after four hours.
-  const minutes = Math.max(...[...rests.values()].map((r) => minutesFor(r.t.actor)));
+  return settle(scene, kind, minutes, rests, left, [tok, ...others]);
+}
+
+/**
+ * The hours go by: `rests` get what they are due, and so does everyone else on the scene but the `known`
+ * characters, who have had their say.
+ */
+async function settle(
+  scene: any,
+  kind: RestKind,
+  minutes: number,
+  rests: Map<string, { t: any; dice: boolean }>,
+  left: string[],
+  known: any[],
+): Promise<Outcome> {
   const end = worldNow() + minutes * 60;
   const undo: Record<string, unknown>[] = [];
   const told: string[] = [];
@@ -486,21 +485,19 @@ async function rest(tok: any, kind: RestKind, o: Asked): Promise<Outcome> {
     const line = await restOne(t.actor, String(t.name), kind, dice, end, undo, false);
     told.push(line ?? `${t.name}: the rest failed`);
   });
-  // Everyone else on the scene, friend and foe: the hours pass for them too. Who needs longer than that
-  // gets a short rest's due.
-  const seen = new Set([...rests.keys(), ...others.map((t) => t.actor.uuid), tok.actor.uuid]);
+  // Friend and foe: the hours pass for them too.
+  const seen = new Set([...rests.keys(), ...known.map((t) => t.actor.uuid)]);
   let more = 0;
   for (const t of scene.tokens ?? []) {
     const a = t.actor;
     if (!a || !["npc", "character"].includes(a.type) || seen.has(a.uuid) || isForceToken(t))
       continue;
     seen.add(a.uuid);
-    if (!(Number(a.system?.attributes?.hp?.max) > 0) || due(a)) continue;
-    const theirs: RestKind = kind === "long" && minutesFor(a) <= minutes ? "long" : "short";
+    if (!(Number(a.system?.attributes?.hp?.max) > 0) || whyNot(kind, a)) continue;
     more++;
     // Hit dice belong to a character's player; a creature has nobody else to spend them.
     jobs.push(async () => {
-      await restOne(a, String(t.name), theirs, a.type === "npc", end, undo, Boolean(calledBy(t)));
+      await restOne(a, String(t.name), kind, a.type === "npc", end, undo, Boolean(calledBy(t)));
     });
   }
   // Eight at a time: one after the other, four people's hit dice alone took half a minute.
@@ -523,6 +520,37 @@ async function rest(tok: any, kind: RestKind, o: Asked): Promise<Outcome> {
   };
 }
 
+/** The night's rest, which nobody asked for: `pcs` lie down, those of them who are due one. */
+export async function restNight(scene: any, pcs: any[]): Promise<Outcome> {
+  if (busy) refuse("The party is settling down to rest already.");
+  busy = true;
+  try {
+    const rests = new Map<string, { t: any; dice: boolean }>();
+    const left: string[] = [];
+    for (const t of pcs) {
+      const no = whyNot("long", t.actor);
+      if (no) left.push(`${t.name} gets nothing from it: ${no}`);
+      else rests.set(t.actor.uuid, { t, dice: false });
+    }
+    if (!rests.size) refuse("Nobody is due a long rest.");
+    return await settle(scene, "long", restMinutes("long"), rests, left, pcs);
+  } finally {
+    busy = false;
+  }
+}
+
+/** The world time at which it last struck `NIGHT_HOUR`, from the calendar's own reading of `now`. */
+export function lastNight(
+  now: number,
+  at: { hour: number; minute: number; second: number },
+  days: { hoursPerDay?: number; minutesPerHour?: number; secondsPerMinute?: number } = {},
+): number {
+  const minute = days.secondsPerMinute || 60;
+  const hour = (days.minutesPerHour || 60) * minute;
+  const day = (days.hoursPerDay || 24) * hour;
+  const into = at.hour * hour + at.minute * minute + at.second;
+  return now - ((into - NIGHT_HOUR * hour + day) % day);
+}
 const inCharge = (): boolean => Boolean(game.modules.get("noodlr")?.api?.host?.inCharge?.());
 const kindOf = (x: unknown): RestKind =>
   /long|night|sleep/i.test(String(x ?? "")) ? "long" : "short";
@@ -533,7 +561,7 @@ export const restVerb = {
   name: "take_rest",
   audience: "player",
   summary:
-    "A short rest (1 hour) or a long rest (8 hours; 4 for a party of elves), when the players say they want one. Code decides whether the place is safe and who is due one, asks the other players, moves the clock on for everybody and restores who rested; tell the players what it answers.",
+    "A short rest (1 hour) or a long rest (8 hours), when the players say they want one. Code decides whether the place is safe and who is due one, asks the other players, moves the clock on for everybody and restores who rested; tell the players what it answers.",
   params: [
     { name: "kind", type: "string", required: true, description: "short or long" },
     {
@@ -596,9 +624,46 @@ export const wearyVerb = {
     // dnd5e writes the level to an effect of its own, after the update has come back.
     for (let n = 0; n < 20 && Number(actor.system.attributes.exhaustion) !== level; n++)
       await new Promise((r) => setTimeout(r, 150));
+    const undo = undoOf(actor, was);
     const text = `${actor.name} has gone a day without a long rest: exhaustion ${level}.`;
-    return { summary: text, playerSummary: text, undo: undoOf(actor, was) };
+    if (level < deadly()) return { summary: text, playerSummary: text, undo };
+    // The last level is death (user, 2027-01-01: the players should know better). dnd5e only counts.
+    await actor.update({ "system.attributes.hp.value": 0, "system.attributes.death.failure": 3 });
+    await actor.toggleStatusEffect("dead", { active: true, overlay: true });
+    const end = `${text} ${actor.name} dies of it.`;
+    return {
+      summary: end,
+      playerSummary: end,
+      undo: [
+        ...undoOf(actor, was),
+        { op: "status", actorUuid: actor.uuid, statusId: "dead", active: false },
+      ],
+    };
   },
+};
+
+/** The level of exhaustion that kills. */
+const deadly = (): number => Number((CONFIG as any).DND5E?.conditionTypes?.exhaustion?.levels) || 6;
+
+/** It is one in the morning, or as soon after as it is safe: the whole scene sleeps. Run by this module only. */
+export const nightVerb = {
+  name: "night_rest",
+  audience: "gm",
+  hidden: true,
+  summary: "One in the morning: everyone on the active scene takes a long rest.",
+  params: [],
+  async execute() {
+    const scene = game.scenes?.active;
+    if (!scene) throw new Error("no active scene");
+    return restNight(scene, nightPcs(scene));
+  },
+};
+
+/** The characters being played, those on this scene first; elsewhere only where it is safe to sleep. */
+const nightPcs = (scene: any): any[] => {
+  const all = played();
+  const here = all.filter((t) => t.parent?.id === scene.id);
+  return [...here, ...all.filter((t) => t.parent?.id !== scene.id && !unsafe(dangersFor(t)))];
 };
 
 const runVerb = (name: string, args: Record<string, unknown>, scene?: any): Promise<any> =>
@@ -622,11 +687,53 @@ async function checkWeary(): Promise<void> {
     await actor.update({ [`flags.${MODULE_ID}.rest.awake`]: w.awake });
     const level = Number(actor.system?.attributes?.exhaustion) || 0;
     const immune = actor.system?.traits?.ci?.value?.has?.("exhaustion");
-    if (!w.tires || !applies || immune || level >= MAX_WEARY) continue;
+    if (!w.tires || !applies || immune || level >= deadly()) continue;
     const r = await runVerb("no_sleep", { actor: actor.uuid }, t.parent);
     log(String(r?.summary));
     if (r?.ok) await post(String(r.playerSummary || r.summary));
   }
+}
+
+/** When the night's rest is tried again. */
+let nextTry = 0;
+
+/**
+ * As the clock moves: at one in the morning everyone on the active scene takes a long rest (user, 2027-01-01),
+ * with no human Gamemaster there and the game running. Not in a fight, near a hostile, or within sixteen
+ * hours of the last one: then again every ten minutes of game time, until it can be done.
+ */
+async function checkNight(): Promise<void> {
+  if (!inCharge() || game.paused || !game.settings.get(MODULE_ID, SETTINGS.nightRest)) return;
+  const now = worldNow();
+  const scene = game.scenes?.active;
+  const night = lastNight(now, game.time.components, game.time.calendar?.days);
+  const done = Number(game.settings.get(MODULE_ID, SETTINGS.nightDone) ?? NaN);
+  const settled = () => game.settings.set(MODULE_ID, SETTINGS.nightDone, night);
+  // The first look at this clock, or it was set back: the night that has passed is not made up for.
+  if (!Number.isFinite(done) || done < 0 || done > now) return void (await settled());
+  if (night <= done) return;
+  const pcs = played().filter((t) => scene && t.parent?.id === scene.id && !isDead(t.actor));
+  if (!pcs.length) return;
+  // They have slept since, of their own accord.
+  if (pcs.every((t) => (restLog(t.actor).long ?? -1) > night)) return void (await settled());
+  if (now < nextTry && nextTry - now <= RETRY_S) return;
+  const threat = pcs.map((t) => unsafe(dangersFor(t))).find(Boolean);
+  const why =
+    threat ?? (pcs.every((t) => whyNot("long", t.actor)) ? "nobody is due one yet" : null);
+  if (why) {
+    nextTry = now + RETRY_S;
+    log(`the night's rest has to wait: ${why}`);
+    return;
+  }
+  const r = await runVerb("night_rest", {}, scene);
+  if (!r?.ok) {
+    nextTry = now + RETRY_S;
+    return void warn(`the night's rest did not happen: ${r?.summary}`);
+  }
+  await settled();
+  await post(
+    `The night is far gone, and the party sleeps. ${String(r.playerSummary || r.summary)}`,
+  );
 }
 
 /** While nobody plays a character, it sleeps when it should: the time away is not held against it. */
@@ -720,7 +827,11 @@ export function watchRests(): void {
   });
   Hooks.on("updateWorldTime", () => {
     if (!game.users?.activeGM?.isSelf) return;
-    checking = checking.then(checkWeary).catch((e) => warn("who is tired could not be told:", e));
+    checking = checking
+      .then(checkNight)
+      .catch((e) => warn("the night's rest could not be judged:", e))
+      .then(checkWeary)
+      .catch((e) => warn("who is tired could not be told:", e));
   });
   Hooks.on("userConnected", (user: any, connected: boolean) => {
     if (!game.users?.activeGM?.isSelf) return;

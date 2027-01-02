@@ -14,6 +14,8 @@ export const SETTINGS = {
   tidyAreas: "tidyAreas",
   surprise: "surprise",
   noSleep: "noSleep",
+  nightRest: "nightRest",
+  nightDone: "nightDone",
   restAway: "restAway",
 } as const;
 

@@ -19,7 +19,7 @@ const result = await build({
     contents: `export { snapshot, roleOf } from "./src/snapshot";
 export { describeMenu, validateChoice, fallbackChoice } from "./src/menu";
 export { callCompanions, carryOut } from "./src/act";
-export { hoursNeeded, restParty, wearyVerb } from "./src/rests";
+export { restNight, restParty, wearyVerb } from "./src/rests";
 export { inWords } from "./src/turn";
 export { watchSummons, calledBy, catchUp } from "./src/summons";
 export { groundOf, walkToStrike } from "./src/party/battle";
@@ -626,16 +626,31 @@ async function probe(NoodlrTurn, PART, NAMES) {
         }
         await sleep(500);
         log.push(`   undone: exhaustion ${level()}`);
-        const hours = game.actors
-          .filter((a) => /^PT /.test(a.name))
-          .map(
-            (a) =>
-              `${a.name} ${NoodlrTurn.hoursNeeded(
-                a.items.map((i) => i.name),
-                a.items.find((i) => i.type === "race")?.name ?? "",
-              )} h (${a.items.find((i) => i.type === "race")?.name ?? "?"})`,
-          );
-        log.push(`long rests: ${hours.join("; ")}`);
+        // Six days and nights: the last level kills; and all of it is taken back.
+        const days = [];
+        for (let n = 0; n < 6; n++)
+          days.unshift(await NoodlrTurn.wearyVerb.execute({ actor: monk.actor.uuid }));
+        await sleep(800);
+        const end = () =>
+          `exhaustion ${level()}, hp ${monk.actor.system.attributes.hp.value}, dead ${monk.actor.statuses.has("dead")}`;
+        log.push(`six days awake: ${days[0].summary} ${end()}`);
+        for (const op of days.flatMap((x) => [...x.undo].reverse())) {
+          const doc = await fromUuid(op.uuid ?? op.actorUuid ?? op.parentUuid);
+          if (op.op === "update") await doc.update(op.data);
+          else if (op.op === "delete") await doc?.delete();
+          else if (op.op === "status")
+            await doc.toggleStatusEffect(op.statusId, { active: op.active });
+          else await doc.createEmbeddedDocuments(op.documentName, [op.data], { keepId: true });
+        }
+        await sleep(800);
+        log.push(`   undone: ${end()}`);
+        const was = clock;
+        try {
+          const r = await NoodlrTurn.restNight(scene, [wizard, monk]);
+          log.push(`the night: ${r.summary} clock +${(clock - was) / 3600} h; ${brute()}`);
+        } catch (e) {
+          log.push(`the night: REFUSED ${e.message}`);
+        }
         log.push(
           `Rest Recovery: at most ${game.settings.get("rest-recovery", "max-short-rests-per-long-rest")} short rests; clock ${game.time.worldTime}`,
         );

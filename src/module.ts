@@ -39,7 +39,14 @@ import { registerSettings } from "./settings";
 import { registerSocial } from "./social";
 import { PC_SYSTEM } from "./prompt";
 import { markSurprised } from "./surprise";
-import { restButtonVerb, restVerb, watchRestButtons, watchRests, wearyVerb } from "./rests";
+import {
+  nightVerb,
+  restButtonVerb,
+  restVerb,
+  watchRestButtons,
+  watchRests,
+  wearyVerb,
+} from "./rests";
 import { callCompanions } from "./act";
 import { watchSummons } from "./summons";
 import { watchLeftovers } from "./tidy";
@@ -96,7 +103,14 @@ Hooks.once("ready", () => {
     log("noodlr 0.18.0 or later lets NPCs flee, surrender or show mercy (ledgered, with Undo)");
   if (api.verbs?.register) {
     registerSocial(api, [helpVerb, searchVerb, pickLockVerb, forceDoorVerb, restVerb]);
-    for (const v of [dealingVerb, hirelingEndVerb, hirelingRenewVerb, restButtonVerb, wearyVerb])
+    for (const v of [
+      dealingVerb,
+      hirelingEndVerb,
+      hirelingRenewVerb,
+      restButtonVerb,
+      wearyVerb,
+      nightVerb,
+    ])
       api.verbs.register(v);
     watchRests();
     watchDealings();

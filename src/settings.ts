@@ -97,6 +97,21 @@ export function registerSettings(): void {
     type: Boolean,
     default: true,
   });
+  game.settings.register(MODULE_ID, SETTINGS.nightRest, {
+    name: "NOODLR_TOOLS.Settings.NightRest.Name",
+    hint: "NOODLR_TOOLS.Settings.NightRest.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+  });
+  /** The last night that has been slept through or let go, in world time; -1: none yet. */
+  game.settings.register(MODULE_ID, SETTINGS.nightDone, {
+    scope: "world",
+    config: false,
+    type: Number,
+    default: -1,
+  });
   /** When each player left the table, in world time. */
   game.settings.register(MODULE_ID, SETTINGS.restAway, {
     scope: "world",
