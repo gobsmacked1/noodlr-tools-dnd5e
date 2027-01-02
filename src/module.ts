@@ -40,6 +40,7 @@ import { registerSocial } from "./social";
 import { PC_SYSTEM } from "./prompt";
 import { markSurprised } from "./surprise";
 import {
+  journeyVerb,
   nightVerb,
   restButtonVerb,
   restVerb,
@@ -110,6 +111,7 @@ Hooks.once("ready", () => {
       restButtonVerb,
       wearyVerb,
       nightVerb,
+      journeyVerb,
     ])
       api.verbs.register(v);
     watchRests();

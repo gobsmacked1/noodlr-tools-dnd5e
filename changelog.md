@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.24.0
+
+- **When a human Gamemaster moves the clock on, it is a journey, not a punishment.** From 8 hours on, outside a fight, everyone alive on the active scene has the benefits of a safe long rest with food and water: hit points, spell slots and uses are back, hunger and thirst are gone, and each night takes a level of exhaustion away. The action ledger can undo it, and a setting turns it off, for correcting a wrong date.
+- **Skipped time never causes exhaustion**, however long or short, and is not held against anyone later.
+
 ## 0.23.0
 
 - **The night's rest.** With no human Gamemaster at the table and the game running, everyone on the active scene takes an 8-hour long rest when the game clock strikes one in the morning. Not during a fight, with a hostile within 60 feet, on dangerous ground, or within 16 hours of the last long rest: then it is tried again every ten minutes of game time until it can be done. It needs a game clock that runs, such as Calendaria's. A setting turns it off.

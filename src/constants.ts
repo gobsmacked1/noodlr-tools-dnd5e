@@ -16,6 +16,7 @@ export const SETTINGS = {
   noSleep: "noSleep",
   nightRest: "nightRest",
   nightDone: "nightDone",
+  journeyRest: "journeyRest",
   restAway: "restAway",
 } as const;
 

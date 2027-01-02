@@ -105,6 +105,14 @@ export function registerSettings(): void {
     type: Boolean,
     default: true,
   });
+  game.settings.register(MODULE_ID, SETTINGS.journeyRest, {
+    name: "NOODLR_TOOLS.Settings.JourneyRest.Name",
+    hint: "NOODLR_TOOLS.Settings.JourneyRest.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+  });
   /** The last night that has been slept through or let go, in world time; -1: none yet. */
   game.settings.register(MODULE_ID, SETTINGS.nightDone, {
     scope: "world",

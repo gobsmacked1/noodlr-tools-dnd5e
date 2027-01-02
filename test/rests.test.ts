@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 (globalThis as any).Hooks ??= { on() {}, once() {} };
-const { lastNight, notDue, noted, shortsToday, undoOf, unsafe, weariness } =
+const { jumpOf, lastNight, notDue, spanOf, noted, shortsToday, undoOf, unsafe, weariness } =
   await import("../src/rests");
 
 const H = 3600;
@@ -54,6 +54,17 @@ test("a day without a long rest tires, once each time the clock moves", () => {
   assert.deepEqual(weariness({ awake: now + H }, now), { tires: false, awake: now });
 });
 
+test("a Gamemaster's jump of the clock is a journey, not a punishment", () => {
+  assert.equal(jumpOf(60), null, "the clock ticks");
+  assert.equal(jumpOf(6), null, "a round");
+  assert.equal(jumpOf(-3 * 24 * H), null, "back is no journey");
+  assert.equal(jumpOf(2 * H), "skipped");
+  assert.equal(jumpOf(8 * H), "slept");
+  assert.equal(jumpOf(10 * 24 * H), "slept");
+  assert.equal(spanOf(8 * H), "8 hours");
+  assert.equal(spanOf(24 * H), "1 day");
+  assert.equal(spanOf(76 * H), "3 days and 4 hours");
+});
 test("exhaustion is undone: a level given back, a level taken away", () => {
   const e = (level: number) => ({ _id: "x", statuses: ["exhaustion"], system: { level } });
   const of = (was: any[], now: any[]): any[] =>

@@ -224,6 +224,9 @@ export function undoOf(actor: any, was: any): Record<string, unknown>[] {
     const old = get(was, path);
     if (old !== undefined && !same(old, get(now, path))) data[path] = old;
   }
+  const hunger = get(was, "flags.rest-recovery");
+  if (hunger && !same(hunger, get(now, "flags.rest-recovery")))
+    data["flags.rest-recovery"] = hunger;
   const kept = get(was, `flags.${MODULE_ID}.rest`) ?? null;
   if (!same(kept, get(now, `flags.${MODULE_ID}.rest`) ?? null))
     data[`flags.${MODULE_ID}.rest`] = kept;
@@ -327,11 +330,13 @@ async function restOne(
   end: number,
   undo: Record<string, unknown>[],
   summoned: boolean,
+  nights = 0,
 ): Promise<string | null> {
   const was = actor.toObject();
   const hp0 = hpOf(actor);
   let line: string | null = null;
   try {
+    if (nights) await feed(actor);
     const dice = kind === "short" && hitDice ? await spendHitDice(actor) : 0;
     const over = restOver(actor);
     const begun = await actor.initiateRest({
@@ -344,6 +349,9 @@ async function restOne(
       [MODULE_ID]: true,
     });
     if (begun && (await over)) {
+      // Every night of a journey takes a level of exhaustion away; the rest itself was the first.
+      const tired = Number(actor.system?.attributes?.exhaustion) || 0;
+      if (nights > 1 && tired > 0) await setExhaustion(actor, Math.max(0, tired - (nights - 1)));
       if (actor.type === "character")
         await actor.update({ [`flags.${MODULE_ID}.rest`]: noted(restLog(actor), kind, end) });
       const hp = actor.system.attributes.hp;
@@ -356,6 +364,27 @@ async function restOne(
   // A steed may be gone by the time anyone undoes this: it would stop the others from being put back.
   if (!summoned) undo.push(...undoOf(actor, was));
   return line;
+}
+
+/** Set a level of exhaustion and wait for it: dnd5e writes it to an effect, after the update has come back. */
+async function setExhaustion(actor: any, level: number): Promise<void> {
+  await actor.update({ "system.attributes.exhaustion": level });
+  for (let n = 0; n < 20 && Number(actor.system.attributes.exhaustion) !== level; n++)
+    await new Promise((r) => setTimeout(r, 150));
+}
+
+/** Food and water were to be had: no hunger, no thirst, and Rest Recovery's days without food forgotten. */
+async function feed(actor: any): Promise<void> {
+  const ids = [...(actor.effects ?? [])]
+    .filter((e: any) => ["malnutrition", "dehydration"].some((s) => e.statuses?.has?.(s)))
+    .map((e: any) => e.id);
+  if (ids.length) await actor.deleteEmbeddedDocuments("ActiveEffect", ids);
+  const kept = Object.entries<any>(actor.flags?.["rest-recovery"] ?? {});
+  const hungry = kept.filter(([, v]) => Number(v?.starvation) > 0);
+  if (hungry.length)
+    await actor.update(
+      Object.fromEntries(hungry.map(([k]) => [`flags.rest-recovery.${k}.starvation`, 0])),
+    );
 }
 
 type Answer = "dice" | "keep" | "no";
@@ -500,13 +529,7 @@ async function settle(
       await restOne(a, String(t.name), kind, a.type === "npc", end, undo, Boolean(calledBy(t)));
     });
   }
-  // Eight at a time: one after the other, four people's hit dice alone took half a minute.
-  const queue = [...jobs];
-  await Promise.all(
-    Array.from({ length: 8 }, async () => {
-      for (let job = queue.shift(); job; job = queue.shift()) await job();
-    }),
-  );
+  await allOf(jobs);
   await game.time.advance(minutes * 60);
   last = { kind, at: Date.now() };
   const h = minutes / 60;
@@ -518,6 +541,78 @@ async function settle(
     playerSummary: text,
     undo,
   };
+}
+
+/** Eight at a time: one after the other, four people's hit dice alone took half a minute. */
+async function allOf(jobs: (() => Promise<void>)[]): Promise<void> {
+  const queue = [...jobs];
+  await Promise.all(
+    Array.from({ length: 8 }, async () => {
+      for (let job = queue.shift(); job; job = queue.shift()) await job();
+    }),
+  );
+}
+
+/** From how far on a move of the clock is a Gamemaster's, and no clock that ticks or round of a fight. */
+export const JUMP_S = 600;
+
+/**
+ * What it means when a human Gamemaster moves the clock on (user, 2027-01-01): a story's uneventful time, never
+ * a punishment. Eight hours or more: everyone has eaten and slept. Less: it does not count against anyone.
+ */
+export const jumpOf = (dt: number): "slept" | "skipped" | null =>
+  dt >= 8 * HOUR ? "slept" : dt >= JUMP_S ? "skipped" : null;
+
+/** "3 days and 4 hours", "9 hours". */
+export function spanOf(seconds: number): string {
+  const n = (x: number, what: string) => (x ? `${x} ${what}${x === 1 ? "" : "s"}` : "");
+  const hours = Math.round(seconds / HOUR);
+  return (
+    [n(Math.floor(hours / DAY_H), "day"), n(hours % DAY_H, "hour")].filter(Boolean).join(" and ") ||
+    "a while"
+  );
+}
+
+/** That time has gone by already, safely: everyone alive on the scene is fed and has slept. */
+export async function restJourney(scene: any, seconds: number): Promise<Outcome> {
+  const now = worldNow();
+  const nights = Math.max(1, Math.floor(seconds / (DAY_H * HOUR)));
+  const undo: Record<string, unknown>[] = [];
+  const told: string[] = [];
+  const seen = new Set<string>();
+  const jobs: (() => Promise<void>)[] = [];
+  let more = 0;
+  for (const t of scene.tokens ?? []) {
+    const a = t.actor;
+    if (!a || !["npc", "character"].includes(a.type) || seen.has(a.uuid) || isForceToken(t))
+      continue;
+    seen.add(a.uuid);
+    const pc = a.type === "character";
+    // A creature at 0 hit points is dead; a character who was not is on their feet again by now.
+    if (!(Number(a.system?.attributes?.hp?.max) > 0) || isDead(a) || (!pc && hpOf(a) <= 0))
+      continue;
+    // The Gamemaster ran a rest, and that is what moved the clock.
+    const at = restLog(a).long;
+    if (at !== undefined && at <= now && at >= now - seconds) continue;
+    if (!pc) more++;
+    jobs.push(async () => {
+      const line = await restOne(
+        a,
+        String(t.name),
+        "long",
+        false,
+        now,
+        undo,
+        Boolean(calledBy(t)),
+        nights,
+      );
+      if (pc && playerOf(a)) told.push(line ?? `${t.name}: the rest failed`);
+    });
+  }
+  await allOf(jobs);
+  const text = `${spanOf(seconds)} ${/^1 \w+$/.test(spanOf(seconds)) ? "goes" : "go"} by without incident. Everyone has eaten and slept.${told.length ? ` ${told.join("; ")}.` : ""}`;
+  log(`${text} ${jobs.length} rested, ${more} of them creatures`);
+  return { summary: text, playerSummary: text, undo };
 }
 
 /** The night's rest, which nobody asked for: `pcs` lie down, those of them who are due one. */
@@ -620,10 +715,7 @@ export const wearyVerb = {
     if (actor?.type !== "character") throw new Error("no such character");
     const was = actor.toObject();
     const level = (Number(actor.system?.attributes?.exhaustion) || 0) + 1;
-    await actor.update({ "system.attributes.exhaustion": level });
-    // dnd5e writes the level to an effect of its own, after the update has come back.
-    for (let n = 0; n < 20 && Number(actor.system.attributes.exhaustion) !== level; n++)
-      await new Promise((r) => setTimeout(r, 150));
+    await setExhaustion(actor, level);
     const undo = undoOf(actor, was);
     const text = `${actor.name} has gone a day without a long rest: exhaustion ${level}.`;
     if (level < deadly()) return { summary: text, playerSummary: text, undo };
@@ -665,6 +757,63 @@ const nightPcs = (scene: any): any[] => {
   const here = all.filter((t) => t.parent?.id === scene.id);
   return [...here, ...all.filter((t) => t.parent?.id !== scene.id && !unsafe(dangersFor(t)))];
 };
+
+/** A human Gamemaster has moved the clock on by a night or more. Run by this module only. */
+export const journeyVerb = {
+  name: "time_passed",
+  audience: "gm",
+  hidden: true,
+  summary: "A Gamemaster moved the clock on: everyone on the active scene has eaten and slept.",
+  params: [{ name: "seconds", type: "number", required: true, description: "how far it moved" }],
+  async execute(args: Record<string, unknown>) {
+    const scene = game.scenes?.active;
+    if (!scene) throw new Error("no active scene");
+    return restJourney(scene, Number(args.seconds));
+  },
+};
+
+/** Whether this client is the hosted bot, in charge or not (noodlr-host marks its browser). */
+const isBot = (): boolean => {
+  try {
+    return globalThis.localStorage?.getItem("noodlr.hostedBot") === "1";
+  } catch {
+    return false;
+  }
+};
+
+/** A human Gamemaster moved the clock on by `dt` seconds: nobody is the worse for it. */
+async function afterJump(dt: number): Promise<void> {
+  const kind = jumpOf(dt);
+  if (!kind) return;
+  // A rest of dnd5e's own moves the clock a moment before it is done and noted.
+  await new Promise((r) => setTimeout(r, 5000));
+  const now = worldNow();
+  const scene = game.scenes?.active;
+  const rested =
+    kind === "slept" &&
+    Boolean(game.settings.get(MODULE_ID, SETTINGS.journeyRest)) &&
+    scene &&
+    !fightOn(scene);
+  if (rested) {
+    const r = await runVerb("time_passed", { seconds: dt }, scene);
+    if (r?.ok) await post(String(r.playerSummary || r.summary));
+    else warn(`the time that passed gave nobody any rest: ${r?.summary}`);
+  }
+  // Wherever they are, the hours that were skipped are not held against them.
+  for (const a of game.actors ?? []) {
+    const awake = a.type === "character" ? restLog(a).awake : undefined;
+    if (awake === undefined || awake === null || awake >= now) continue;
+    await a.update({
+      [`flags.${MODULE_ID}.rest.awake`]: kind === "slept" ? now : Math.min(now, awake + dt),
+    });
+  }
+  if (kind === "slept")
+    await game.settings.set(
+      MODULE_ID,
+      SETTINGS.nightDone,
+      lastNight(now, game.time.components, game.time.calendar?.days),
+    );
+}
 
 const runVerb = (name: string, args: Record<string, unknown>, scene?: any): Promise<any> =>
   game.modules.get("noodlr").api.verbs.run(name, args, { source: MODULE_ID, scene });
@@ -825,8 +974,16 @@ export function watchRests(): void {
         q.done(["dice", "no"].includes(msg.answer) ? (msg.answer as Answer) : "keep");
     }
   });
-  Hooks.on("updateWorldTime", () => {
+  Hooks.on("updateWorldTime", (_now: number, dt: number, _o: unknown, userId: string) => {
     if (!game.users?.activeGM?.isSelf) return;
+    const mover = game.users.get(userId);
+    // Moved by hand, from any Gamemaster's client, also one who only watches; not by a rest of ours.
+    if (jumpOf(dt) && mover?.isGM && !busy && !(mover.isSelf && isBot())) {
+      checking = checking
+        .then(() => afterJump(dt))
+        .catch((e) => warn("the time that was skipped could not be judged:", e));
+      return;
+    }
     checking = checking
       .then(checkNight)
       .catch((e) => warn("the night's rest could not be judged:", e))

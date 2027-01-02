@@ -19,7 +19,7 @@ const result = await build({
     contents: `export { snapshot, roleOf } from "./src/snapshot";
 export { describeMenu, validateChoice, fallbackChoice } from "./src/menu";
 export { callCompanions, carryOut } from "./src/act";
-export { restNight, restParty, wearyVerb } from "./src/rests";
+export { restJourney, restNight, restParty, wearyVerb } from "./src/rests";
 export { inWords } from "./src/turn";
 export { watchSummons, calledBy, catchUp } from "./src/summons";
 export { groundOf, walkToStrike } from "./src/party/battle";
@@ -651,6 +651,39 @@ async function probe(NoodlrTurn, PART, NAMES) {
         } catch (e) {
           log.push(`the night: REFUSED ${e.message}`);
         }
+        // Three days on the road, by a Gamemaster's hand: fed, rested, no worse for it.
+        await monk.actor.update({
+          "system.attributes.hp.value": 0,
+          "system.attributes.exhaustion": 4,
+        });
+        await monk.actor.toggleStatusEffect("malnutrition", { active: true });
+        await wizard.actor.update({
+          "system.attributes.hp.value": 3,
+          "system.spells.spell1.value": 0,
+        });
+        await ogre.actor.update({ "system.attributes.hp.value": 9 });
+        await sleep(1200);
+        const road = () =>
+          `monk ${end()}, hungry ${monk.actor.statuses.has("malnutrition")}; wizard hp ${wizard.actor.system.attributes.hp.value}, slots ${wizard.actor.system.spells.spell1.value}; ${brute()}`;
+        // Nobody has slept yet, as far as this world's clock knows.
+        for (const t of party) await t.actor.update({ "flags.noodlr-tools-dnd5e.rest": null });
+        const set = road();
+        log.push(`before the journey: ${set}`);
+        const still = clock;
+        const trip = await NoodlrTurn.restJourney(scene, 76 * 3600);
+        await sleep(800);
+        log.push(
+          `the journey: ${trip.summary} clock moved by it ${clock - still} s`,
+          `   after: ${road()}`,
+        );
+        for (const op of [...trip.undo].reverse()) {
+          const doc = await fromUuid(op.uuid ?? op.parentUuid);
+          if (op.op === "update") await doc.update(op.data);
+          else if (op.op === "delete") await doc?.delete();
+          else await doc.createEmbeddedDocuments(op.documentName, [op.data], { keepId: true });
+        }
+        await sleep(1200);
+        log.push(`   the journey undone: ${road() === set ? "as before" : `DIFFERENT: ${road()}`}`);
         log.push(
           `Rest Recovery: at most ${game.settings.get("rest-recovery", "max-short-rests-per-long-rest")} short rests; clock ${game.time.worldTime}`,
         );
