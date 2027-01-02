@@ -115,6 +115,11 @@ test("a turn spoiled only by its bonus action is kept without it", () => {
     action: { use: "a2", targets: ["Goblin"] },
     bonus: { use: "a4", targets: ["PT Fighter"] },
   };
+  assert.match(
+    describeMenu(ranger),
+    /Bonus actions \(at most one; if your action uses a spell slot/,
+  );
+  assert.match(describeMenu(boss), /Bonus actions \(at most one\):/);
   assert.throws(() => validateChoice(twoSlots, ranger), /only one spell a turn/);
   const kept = withoutBonus(twoSlots, ranger);
   assert.deepEqual(kept?.action, { use: "a2", targets: ["Goblin"] });

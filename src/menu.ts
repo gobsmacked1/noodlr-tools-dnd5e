@@ -727,6 +727,13 @@ export function describeMenu(npc: NpcSnap): string {
   for (const k of npc.bonusMoves ?? [])
     if (k !== "hide") bonus.push(`- ${k}: ${COMMON[k]}`);
     else if (cover) bonus.push(`- hide: ${cover}`);
-  lines.push("", "Bonus actions (at most one):", ...(bonus.length ? bonus : ["- none"]));
+  // Said where the choice is made: casters gave a slot to both, turn after turn, and were asked again.
+  const slots = (timing: string) => npc.activities.some((a) => a.slot && a.timing === timing);
+  const both = slots("action") && slots("bonus");
+  lines.push(
+    "",
+    `Bonus actions (at most one${both ? "; if your action uses a spell slot, only one that does not" : ""}):`,
+    ...(bonus.length ? bonus : ["- none"]),
+  );
   return lines.join("\n");
 }
