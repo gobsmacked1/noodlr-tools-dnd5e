@@ -461,6 +461,64 @@ async function probe(NoodlrTurn, PART, NAMES) {
       log.push(`   fighter from 4,26 to ${fighter._source.x / g},${fighter._source.y / g}`);
     }
 
+    // Flanking: round a foe to the far side of a friend; not past another foe who would strike; goblins too.
+    if (PART === "flank") {
+      const copy = (n, i, j) => bring("", n, i, j, 1, game.actors.getName(n).toObject());
+      const fighter = await copy("PT Fighter", 9, 7);
+      const friend = await bring("mm", "Knight", 11, 9, 1);
+      const ogre = await bring("mm", "Ogre", 12, 9, -1);
+      const rogue = await copy("PT Rogue", 22, 9);
+      const guard = await bring("mm", "Knight", 24, 9, 1);
+      const boss = await bring("mm", "Goblin Boss", 25, 9, -1);
+      const wolf = await bring("mm", "Worg", 20, 16, -1);
+      const mate = await bring("mm", "Goblin Warrior", 23, 20, -1);
+      const prey = await bring("mm", "Knight", 22, 20, 1);
+      // The control: the same blows with nobody to flank with.
+      const loner = await copy("PT Fighter", 3, 20);
+      const brute = await bring("mm", "Ogre", 6, 20, -1);
+      await fight([loner, brute, fighter, friend, ogre, rogue, guard, boss, wolf, mate, prey]);
+      const midi = game.settings.get("midi-qol", "ConfigSettings").optionalRules;
+      log.push(
+        `rule ${midi.checkFlanking}, bonus ${midi.flankingBonus}, grid type ${scene.grid.type}`,
+      );
+      const name = (s, t) => [...s.creatures].find(([, d]) => d.id === t.id)?.[0];
+      const at = (t) => `${t.name} at ${t._source.x / g},${t._source.y / g}`;
+      const strike = async (t, foe, re, what) => {
+        const effects = () => t.actor.effects.map((e) => e.name).join(", ") || "none";
+        const had = effects();
+        const old = new Set(game.messages.map((m) => m.id));
+        const from = at(t);
+        const said = read(t)
+          .npc.creatures.filter((c) => c.flank)
+          .map((c) => c.name);
+        await play(t, (s) => ({ action: { use: key(s, re), targets: [name(s, foe)] } }), what, [
+          foe,
+        ]);
+        const dice = game.messages
+          .filter((m) => !old.has(m.id))
+          .flatMap((m) => m.rolls ?? [])
+          .map((r) => r.formula)
+          .filter((f) => /d20/.test(f));
+        log.push(
+          `   ${from} -> ${at(t)}; menu: can flank ${said.join(", ") || "nobody"}; dice ${dice.join(" | ") || "none"}; ${foe.name} flanked: ${foe.actor.statuses.has("flanked")}\n   effects ${had} -> ${effects()}; the fight Midi sees: ${game.combat?.id === combat.id ? "this one" : "another"}, turn of ${game.combat?.combatant?.name}`,
+        );
+      };
+      await strike(loner, brute, /^Battleaxe/, "the control: a Fighter alone at an Ogre");
+      await strike(
+        fighter,
+        ogre,
+        /^(Longsword|Greatsword|Battleaxe|Maul|Greataxe|Scimitar|Shortsword)/,
+        "the Fighter at the Ogre (far side 14,9 or 14,10)",
+      );
+      await strike(
+        rogue,
+        boss,
+        /^(Rapier|Shortsword|Dagger)/,
+        "the Rogue at the Goblin Boss (far side 26,9)",
+      );
+      await strike(wolf, prey, /^Bite/, "the Worg at the Knight (far side 21,20)");
+    }
+
     // A Spiritual Weapon: cast, struck with again, gone with the concentration; a defender with its own turn.
     if (PART === "summons") {
       NoodlrTurn.watchSummons();

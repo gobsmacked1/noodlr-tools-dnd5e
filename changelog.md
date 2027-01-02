@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.20.0
+
+- **Flanking.** With Midi QoL's flanking rule on, creatures, and characters the module plays, step round a foe to the square across from a friend before they strike, for the advantage. Only when their movement allows it and the way there provokes no opportunity attack. Those who mean to slip away after the blow save their movement instead, and fighters with long weapons keep their distance. The turn menu says which foes can be flanked.
+- A model that gives an action as its bonus action is told which bonus actions it has, and where the action belongs.
+
 ## 0.19.0
 
 - **Summoning in a fight.** Creatures, and characters the module plays, call their helpers: a Steel Defender, a steed, a summoned beast or fey. It appears beside its caller or beside a foe, fights on its caller's side, and takes its turn right after them. dnd5e must know which creature it is; spells that ask you to pick one (Find Familiar) are left to people.

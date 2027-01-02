@@ -4,10 +4,12 @@
 // an enemy's, never ending on anyone's square, no further than its speed. Works for an NPC on the GM's
 // client and for a player's own token on theirs.
 
-import { overlaps, stands } from "../reach";
+import { overlaps, stands, wallBetween } from "../reach";
+import { isForceToken } from "../summons";
 import { type Field, bestWithin, cut, fieldFrom, nearestGood, wayTo } from "./field";
 import { log, warn } from "../constants";
 import { doorBetween, stepKey, worksDoors } from "./doorway";
+import { type Space, apart, flanks, provokes } from "./flank";
 import { type Cell, type Grid, key } from "./grid";
 import {
   type Motion,
@@ -419,6 +421,122 @@ export function isUnseen(doc: any, watchers: any[]): boolean {
 /** As near to height `z` as `budget` squares of movement take it. */
 const within = (gr: Ground, z: number, budget: number): number =>
   Math.min(gr.motion.z + budget * 5, Math.max(gr.motion.z - budget * 5, z));
+
+/** Whether flanking is worth anything at this table: Midi QoL's rule is on, on a square grid. */
+function flankingOn(scene: any): boolean {
+  if (Number(scene?.grid?.type) !== 1) return false;
+  try {
+    const rule = (game.settings.get("midi-qol", "ConfigSettings") as any)?.optionalRules
+      ?.checkFlanking;
+    return Boolean(rule && rule !== "off");
+  } catch {
+    return false;
+  }
+}
+
+const HELPLESS = ["incapacitated", "stunned", "paralyzed", "unconscious", "petrified", "dead"];
+const canAct = (t: any): boolean =>
+  Number(t.actor?.system?.attributes?.hp?.value) > 0 &&
+  !HELPLESS.some((s) => t.actor.statuses?.has?.(s));
+
+/** How far it strikes with what it has in hand, in squares. */
+const reachOf = (t: any, ft: number): number =>
+  Math.max(
+    1,
+    ...[...(t.actor?.items ?? [])]
+      .filter(
+        (i: any) =>
+          i.type === "weapon" && (i.system?.equipped || i.system?.type?.value === "natural"),
+      )
+      .map((i: any) =>
+        Math.floor(
+          (Number(i.system?.range?.reach) || (i.system?.properties?.has?.("rch") ? 10 : 5)) / ft,
+        ),
+      ),
+  );
+
+/**
+ * The square nearest on foot, within `budget` squares of movement, from which it has `other` between itself
+ * and a friend, and to which it gets without leaving anyone's reach. Null: none, or no use here.
+ */
+export function flankSquare(
+  gr: Ground,
+  other: any,
+  budget: number,
+): { cell: Cell; steps: number } | null {
+  const { doc, g } = gr;
+  if (!flankingOn(doc.parent) || !(Number(doc.disposition) * Number(other.disposition) < 0))
+    return null;
+  const space = (t: any): Space => {
+    const s = stands(t);
+    const whole = (n: number) => Math.max(1, Math.round(n));
+    return {
+      i: Math.round(s.x / g),
+      j: Math.round(s.y / g),
+      w: whole(s.width),
+      h: whole(s.height),
+    };
+  };
+  const foe = space(other);
+  const seen = [...(doc.parent.tokens ?? [])].filter(
+    (t: any) => t.id !== doc.id && !t.hidden && t.actor && canAct(t),
+  );
+  // Level with it: nobody flanks a flier from the ground below.
+  const level = (t: any) => Math.abs(heightOf(t) - heightOf(other)) < 5;
+  const friends = seen
+    .filter(
+      (t: any) =>
+        Number(t.disposition) === Number(doc.disposition) &&
+        !isForceToken(t) &&
+        // Who is flanked is no help in flanking (Midi's "no conga").
+        !t.actor.statuses?.has?.("flanked") &&
+        level(t) &&
+        apart(space(t), foe) === 1 &&
+        !wallBetween(t, other),
+    )
+    .map(space);
+  if (!friends.length) return null;
+  const free = doc.actor?.effects?.some?.((e: any) => e.name === "Disengage" && !e.disabled);
+  const watchers = free
+    ? []
+    : seen
+        .filter((t: any) => Number(t.disposition) * Number(doc.disposition) < 0)
+        .map((t: any) => ({ space: space(t), reach: reachOf(t, gr.ft) }));
+  const mine = space(doc);
+  for (const [n, c] of gr.field.cells.entries()) {
+    const steps = gr.field.steps.get(key(c)) ?? Infinity;
+    if (steps > budget || (n > 0 && !gr.stand(c))) continue;
+    const here = { ...mine, i: c.i, j: c.j };
+    if (apart(here, foe) !== 1 || !friends.some((f) => flanks(here, f, foe))) continue;
+    if (!strikes(gr, c, other, gr.ft, true)) continue;
+    if (provokes(wayTo(gr.field, c), mine, watchers)) continue;
+    return { cell: c, steps };
+  }
+  return null;
+}
+
+/**
+ * Before a blow: step round to flank `other`, if that is open. `thrifty`: only when it takes no more movement
+ * than walking up does, for one that means to move on afterwards. Returns the feet walked.
+ */
+export async function walkToFlank(
+  doc: any,
+  other: any,
+  speedFt: number,
+  thrifty: boolean,
+): Promise<number> {
+  const gr = groundOf(doc);
+  if (!gr) return 0;
+  const to = flankSquare(gr, other, Math.floor(speedFt / gr.ft));
+  if (!to || !to.steps) return 0;
+  if (thrifty && to.steps * gr.ft > (feetToStrike(gr, other, gr.ft, true) ?? 0)) return 0;
+  const z = strikeHeight(gr, to.cell, other, gr.ft) ?? gr.motion.z;
+  // Height takes movement too: not where the climb would leave it short.
+  if (withHeight(to.steps, gr.motion.z, z) * gr.ft > speedFt) return 0;
+  const feetGone = await walk(gr, wayTo(gr.field, to.cell), z);
+  log(`${doc.name}: goes round to flank ${other.name} (${feetGone} ft)`);
+  return feetGone;
+}
 
 /**
  * Walk toward `other` until it can be struck, as far as `speedFt` allows; with no way there, as near

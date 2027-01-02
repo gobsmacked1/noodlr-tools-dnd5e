@@ -9,7 +9,7 @@ import { gapFt } from "./help";
 import { advise } from "./doctrine";
 import { SELF, type ActivitySnap, type CreatureSnap, type NpcSnap } from "./menu";
 import { moraleOptions, type Nature } from "./morale";
-import { feetToCover, feetToStrike, groundOf } from "./party/battle";
+import { feetToCover, feetToStrike, flankSquare, groundOf } from "./party/battle";
 import { heightOf } from "./party/motion";
 import { stands } from "./reach";
 import { classify, type Role } from "./roles";
@@ -370,6 +370,13 @@ export function snapshot(
       conditions: statusNames(r.t.actor),
       type: typeOf(r.t.actor),
       untargetable,
+      flank:
+        (r.side === "enemy" &&
+          ground &&
+          snaps.some((s) => s.melee && s.timing === "action" && (s.rangeFt ?? 99) <= 5) &&
+          Number(r.t.actor.system?.attributes?.hp?.value) > 0 &&
+          flankSquare(ground, r.t.document, Math.floor(speedFt / gridFt)) !== null) ||
+        undefined,
       insisted: insistHere && id === insist ? true : undefined,
       feared:
         (tf.afraidOf === id && actor.statuses?.has?.("frightened")) || terrors.has(id)

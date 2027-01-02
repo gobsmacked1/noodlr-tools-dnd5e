@@ -112,6 +112,8 @@ export interface CreatureSnap {
   caster?: boolean;
   /** It may not be targeted this turn, and why (persuaded, distracted, charmed, or fixed on another). */
   untargetable?: string;
+  /** There is a square this turn from which it and a friend have that foe between them. */
+  flank?: boolean;
   /** This creature insists on fighting it. */
   insisted?: boolean;
   /** This creature is frightened of it: it will not move closer. */
@@ -589,6 +591,7 @@ export function describeMenu(npc: NpcSnap): string {
       c.size?.toLowerCase(),
       c.aboveFt ? `${Math.abs(c.aboveFt)} ft ${c.aboveFt > 0 ? "above" : "below"} you` : "",
       c.caster ? "casts spells" : "",
+      c.flank ? "you can flank them this turn: advantage in melee" : "",
       c.insisted ? "you insist on fighting them" : "",
       c.untargetable ? `you will not target them: ${c.untargetable}` : "",
       c.feared ? "you are frightened of them: you will not move closer" : "",

@@ -17,6 +17,7 @@ import {
   riseUp,
   walkAway,
   walkToCover,
+  walkToFlank,
   walkToStrike,
 } from "./party/battle";
 import { nearestFree, stands, wallBetween } from "./reach";
@@ -120,6 +121,10 @@ interface Turn {
   hit?: any;
   /** Something was used: the action (or bonus action) being taken is spent. */
   spent?: boolean;
+  /** It means to move on after its action: no detours on the way to it. */
+  thrifty?: boolean;
+  /** Whom it has looked for a flanking square against already. */
+  flanked?: Set<string>;
   /** What Midi QoL would not allow this turn (labels): not tried again. */
   refused?: Set<string>;
 }
@@ -156,7 +161,12 @@ async function hide(t: Turn): Promise<boolean> {
 /** Carry the whole turn out. Never throws: a step that fails is logged and the turn goes on. */
 export async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): Promise<void> {
   const dashes = Number(c.action.use === "dash") + Number(c.bonus?.use === "dash");
-  const t: Turn = { snap, signal, left: snap.npc.speedFt * (1 + dashes) };
+  const t: Turn = {
+    snap,
+    signal,
+    left: snap.npc.speedFt * (1 + dashes),
+    thrifty: c.move?.when === "after",
+  };
   const step = async (what: string, fn: () => Promise<unknown>) => {
     if (signal.aborted) return;
     try {
@@ -176,6 +186,11 @@ export async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): 
     // Backing off before an attack: not out of its own range (the Hexer did, and held its attack).
     const target = m.awayFrom && m.when === "before" && mark ? snap.creatures.get(mark) : null;
     const keep = target ? { target, ...reach } : undefined;
+    // Walking up to the one it means to strike: round to the far side of it, if a friend stands on this one.
+    if (m.toward && m.toward === mark && c.action.use !== "help") {
+      await flank(t, snap.creatures.get(mark), reach.rangeFt, reach.melee);
+      if (t.flanked?.size && near(snap.token, snap.creatures.get(mark), reach)) return;
+    }
     t.left -= await move(snap, m, t.left, reach.rangeFt, reach.melee, keep);
   };
 
@@ -304,22 +319,37 @@ async function act(u: Use, t: Turn): Promise<void> {
   await use(u, t);
 }
 
+/** Within reach, with nothing between (a token a little off its square still counts). */
+const near = (token: any, target: any, o: { rangeFt: number; melee: boolean }): boolean =>
+  Boolean(target) &&
+  gapFt(token, target) <= o.rangeFt + OFF_SQUARE_FT &&
+  !wallBetween(token, target, o.melee ? "move" : "sight");
+
+/** Step round to flank `target` before a blow; once a turn for each foe. Long weapons keep their distance. */
+async function flank(t: Turn, target: any, rangeFt: number, melee: boolean): Promise<void> {
+  if (!melee || rangeFt > 5 || t.left <= 0 || !target || t.flanked?.has(target.id)) return;
+  (t.flanked ??= new Set()).add(target.id);
+  const walked = await walkToFlank(t.snap.token, target, t.left, Boolean(t.thrifty));
+  if (!walked) return;
+  t.left -= walked;
+  await settleOnGrid(t.snap.token);
+}
+
 /** Get within range of `target` with the movement that is left; whether it is. */
 async function closeOn(t: Turn, target: any, rangeFt: number, melee: boolean): Promise<boolean> {
   const { token } = t.snap;
   // A token a little off its square (6 ft from the next one) is still beside it; Midi QoL has the last
   // word. A Barbarian held two blows at a goblin right next to him (2026-12-31). Near through a wall is
   // not near: a Warlock 5 ft from the Ranger, 20 ft on foot, never walked round with his potion.
-  const near = () =>
-    gapFt(token, target) <= rangeFt + OFF_SQUARE_FT &&
-    !wallBetween(token, target, melee ? "move" : "sight");
-  if (near()) return true;
+  await flank(t, target, rangeFt, melee);
+  const there = () => near(token, target, { rangeFt, melee });
+  if (there()) return true;
   // Out of reach for this turn: it keeps its movement for whatever it does instead.
   const ground = groundOf(token);
   const need = ground ? feetToStrike(ground, target, rangeFt, melee) : null;
   if (need === null || need > t.left) return false;
   t.left -= await walkToStrike(token, target, { rangeFt, melee, speedFt: t.left });
-  return near();
+  return there();
 }
 
 /** Use one option: on its targets, on another foe when the chosen one has fallen, or on an area. */
