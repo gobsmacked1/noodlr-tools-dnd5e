@@ -19,7 +19,7 @@ const result = await build({
     contents: `export { snapshot, roleOf } from "./src/snapshot";
 export { describeMenu, validateChoice, fallbackChoice } from "./src/menu";
 export { callCompanions, carryOut } from "./src/act";
-export { restParty } from "./src/rests";
+export { hoursNeeded, restParty, wearyVerb } from "./src/rests";
 export { inWords } from "./src/turn";
 export { watchSummons, calledBy } from "./src/summons";`,
     resolveDir: process.cwd(),
@@ -502,16 +502,23 @@ async function probe(NoodlrTurn, PART, NAMES) {
         const ask = async (kind, what) => {
           const t0 = Date.now();
           try {
-            const r = await NoodlrTurn.restParty(wizard, kind);
+            const r = await NoodlrTurn.restParty(wizard, kind, { hitDice: true });
             ops.push(...r.undo);
             log.push(`${what}: ${r.summary} (${Date.now() - t0} ms, ${r.undo.length} undo steps)`);
           } catch (e) {
             log.push(`${what}: REFUSED ${e.message}`);
           }
-          log.push(`   ${look()}; clock +${clock / 3600} h`);
+          log.push(
+            `   ${look()}; ${ogre.actor.system.attributes.hp.value} hp left to the ogre; clock +${clock / 3600} h`,
+          );
         };
         await ask("short", "an ogre 50 ft away");
-        await ogre.delete();
+        // Far enough away now, and hurt: the hours pass for it too.
+        await ogre.move({ x: 30 * g, y: 25 * g, action: "displace" }, { animate: false });
+        await ogre.actor.update({ "system.attributes.hp.value": 9 });
+        const brute = () =>
+          `ogre hp ${ogre.actor.system.attributes.hp.value}/${ogre.actor.system.attributes.hp.max} dice ${ogre.actor.system.attributes.hd?.value}`;
+        const bruteBefore = brute();
         await sleep(500);
         await ask("short", "short rest");
         await ask("short", "the same again at once");
@@ -542,7 +549,39 @@ async function probe(NoodlrTurn, PART, NAMES) {
           if (op.op === "update") await parent.update(op.data);
           else await parent.createEmbeddedDocuments(op.documentName, [op.data], { keepId: true });
         }
-        log.push(`undone: ${look() === start ? "as before" : `DIFFERENT: ${look()}`}`);
+        log.push(
+          `undone: ${look() === start ? "as before" : `DIFFERENT: ${look()}`}; ${bruteBefore} then, ${brute()} now`,
+        );
+        const level = () => monk.actor.system.attributes.exhaustion;
+        const tired = [];
+        for (let n = 0; n < 2; n++)
+          tired.unshift(await NoodlrTurn.wearyVerb.execute({ actor: monk.actor.uuid }));
+        log.push(
+          `no sleep: ${tired
+            .map((x) => x.summary)
+            .reverse()
+            .join(" ")} now ${level()}`,
+        );
+        for (const op of tired.flatMap((x) => x.undo)) {
+          const doc = await fromUuid(op.uuid);
+          if (op.op === "update") await doc.update(op.data);
+          else await doc.delete();
+        }
+        await sleep(500);
+        log.push(`   undone: exhaustion ${level()}`);
+        const hours = game.actors
+          .filter((a) => /^PT /.test(a.name))
+          .map(
+            (a) =>
+              `${a.name} ${NoodlrTurn.hoursNeeded(
+                a.items.map((i) => i.name),
+                a.items.find((i) => i.type === "race")?.name ?? "",
+              )} h (${a.items.find((i) => i.type === "race")?.name ?? "?"})`,
+          );
+        log.push(`long rests: ${hours.join("; ")}`);
+        log.push(
+          `Rest Recovery: at most ${game.settings.get("rest-recovery", "max-short-rests-per-long-rest")} short rests; clock ${game.time.worldTime}`,
+        );
         await paladin.actor.update({ "system.spells.spell2.value": 2 });
         for (const t of [paladin, artificer, wizard]) {
           const came = await NoodlrTurn.callCompanions(t.id);

@@ -1,13 +1,17 @@
 // Short and long rests with no human Gamemaster at the table (user, 2027-01-01): the bot grants or denies
 // them, moves the clock on and gives everyone their due. Never in hostile territory: a fight on, a hostile
-// within 60 ft of the party's middle, harm from the surroundings. dnd5e does the resting; this decides
-// whether, and for whom. A human Gamemaster who is there decides instead, as ever.
+// within 60 ft of the party's middle, harm from the surroundings.
+// The hours pass for everybody, so everybody on the scene rests, the hostiles too. A player whose character
+// is elsewhere in the world, or who would rather stay up, is asked; the clock moves on all the same. Two
+// short rests a day, none of them owed; a day without a long rest costs a level of exhaustion.
+// What a rest gives back is dnd5e's business, and Rest Recovery's where it is on. A human Gamemaster who is
+// there decides instead, as ever.
 
-import { MODULE_ID, log, warn } from "./constants";
+import { MODULE_ID, SETTINGS, log, warn } from "./constants";
 import { SOCKET } from "./dealings";
 import { groundOf } from "./party/battle";
 import { refuse } from "./social";
-import { belongsTo, calledBy, isForceToken } from "./summons";
+import { calledBy, isForceToken } from "./summons";
 
 export type RestKind = "short" | "long";
 
@@ -15,61 +19,105 @@ export type RestKind = "short" | "long";
 export const SAFE_FT = 60;
 /** Hours between the end of one long rest and the next (2024). */
 export const LONG_GAP_H = 16;
+/** Short rests a day, unless Rest Recovery sets its own number. */
+export const SHORT_RESTS = 2;
 /** Everyone presses the button once the party has agreed: that is one rest, not four. */
 const SAME_REST_MS = 120_000;
+/** How long a player has to say whether they rest too. */
+const JOIN_MS = 30_000;
+/** Automation tires nobody to death (level 6): that is for a Gamemaster. */
+export const MAX_WEARY = 5;
 const HOUR = 3600;
+const DAY_H = 24;
 
-export interface Sleeper {
-  name: string;
-  hp: number;
-  dead: boolean;
-  stable: boolean;
-  /** Hours since its last long rest ended; null: none known. */
-  sinceLongH: number | null;
+/** Kept on each character: world times, in seconds. */
+export interface RestLog {
+  /** When its last long rest ended. */
+  long?: number;
+  /** When its short rests since then ended. */
+  shorts?: number[];
+  /** Since when it has gone without a long rest, or without the last level of exhaustion for that. */
+  awake?: number;
 }
 
-export interface RestFacts {
-  kind: RestKind;
+/** Who needs less than eight hours, by what the sheet calls it. */
+const LIGHT_SLEEPERS: [RegExp, number][] = [
+  [/^trance\b/i, 4],
+  [/^deathless nature\b/i, 4],
+  [/^sentry.s rest\b/i, 6],
+];
+
+/** Hours this creature's long rest takes; `names`: its features, `kin`: its species, or a stat block's tags. */
+export function hoursNeeded(names: string[], kin = ""): number {
+  const found = names.flatMap((n) => LIGHT_SLEEPERS.filter(([re]) => re.test(n)).map(([, h]) => h));
+  if (/\b(elf|eladrin|drow|shadar-kai)\b/i.test(kin) && !/\bhalf/i.test(kin)) found.push(4);
+  return found.length ? Math.min(...found) : 8;
+}
+
+export interface Dangers {
   fighting: boolean;
   /** Feet from the party's middle to the nearest hostile still standing; null: none. */
   hostileFt: number | null;
   /** What hurts where one of them stands, or is hurting them. */
   danger: string | null;
-  party: Sleeper[];
+  dying: string[];
 }
 
-export type Ruling =
-  { ok: false; why: string } | { ok: true; rests: string[]; left: { name: string; why: string }[] };
+/** Why nobody rests here, or null. Never says what nobody has seen. */
+export function unsafe(d: Dangers): string | null {
+  if (d.fighting) return "There is a fight on: nobody rests now.";
+  if (d.hostileFt !== null && d.hostileFt < SAFE_FT)
+    return "This is no safe place to rest: danger is too near. Move on, or deal with it first.";
+  if (d.danger) return `Nobody can rest here: ${d.danger}. Find safer ground first.`;
+  if (d.dying.length) return `${d.dying.join(", ")} is dying: help comes before rest.`;
+  return null;
+}
 
-/** Whether the party may rest, and who gets something out of it. Never says what nobody has seen. */
-export function ruling(f: RestFacts): Ruling {
-  const no = (why: string): Ruling => ({ ok: false, why });
-  if (f.fighting) return no("There is a fight on: nobody rests now.");
-  if (f.hostileFt !== null && f.hostileFt < SAFE_FT)
-    return no("This is no safe place to rest: danger is too near. Move on, or deal with it first.");
-  if (f.danger) return no(`Nobody can rest here: ${f.danger}. Find safer ground first.`);
-  const dying = f.party.filter((p) => !p.dead && p.hp <= 0 && !p.stable);
-  if (dying.length)
-    return no(`${dying.map((p) => p.name).join(", ")} is dying: help comes before rest.`);
-  const rests: string[] = [];
-  const left: { name: string; why: string }[] = [];
-  let wait = Infinity;
-  for (const p of f.party) {
-    if (p.dead) left.push({ name: p.name, why: "dead" });
-    else if (p.hp <= 0)
-      left.push({ name: p.name, why: "unconscious: a rest starts with 1 hit point" });
-    else if (f.kind === "long" && p.sinceLongH !== null && p.sinceLongH < LONG_GAP_H) {
-      const h = Math.ceil(LONG_GAP_H - p.sinceLongH);
-      wait = Math.min(wait, h);
-      left.push({ name: p.name, why: `had a long rest too recently (${h} h to go)` });
-    } else rests.push(p.name);
+/** Why this creature gets nothing out of such a rest now, or null. `now`: the world's clock. */
+export function notDue(
+  kind: RestKind,
+  c: { hp: number; dead?: boolean; log?: RestLog | null },
+  now: number,
+  maxShort = SHORT_RESTS,
+): string | null {
+  if (c.dead) return "dead";
+  if (c.hp <= 0) return "unconscious: a rest starts with 1 hit point";
+  const at = c.log ?? {};
+  // A clock that was set back says nothing about when they slept.
+  if (kind === "long") {
+    const h = at.long === undefined || at.long > now ? Infinity : (now - at.long) / HOUR;
+    return h < LONG_GAP_H
+      ? `too soon after the last long rest (${Math.ceil(LONG_GAP_H - h)} h to go)`
+      : null;
   }
-  if (rests.length) return { ok: true, rests, left };
-  return no(
-    Number.isFinite(wait)
-      ? `It is too soon for another long rest: ${wait} more hour(s). A short rest is possible.`
-      : "Nobody is able to rest.",
-  );
+  return shortsToday(at, now) >= maxShort ? `has had ${maxShort} short rests today already` : null;
+}
+
+/** Short rests within the last day and since the last long rest. */
+export const shortsToday = (at: RestLog, now: number): number =>
+  (at.shorts ?? []).filter((s) => s <= now && now - s < DAY_H * HOUR && s >= (at.long ?? -Infinity))
+    .length;
+
+/** What is noted after a rest that ends at `end`. */
+export function noted(at: RestLog, kind: RestKind, end: number): RestLog {
+  return kind === "long"
+    ? { long: end, shorts: [], awake: end }
+    : {
+        ...at,
+        shorts: [...(at.shorts ?? []).filter((s) => end - s < DAY_H * HOUR && s <= end), end],
+      };
+}
+
+/**
+ * Whether a day without a long rest has gone by: `tires` for a level of exhaustion, and what is noted. Once
+ * for each time the clock moves, however far: a Gamemaster who skips a month has not kept them awake.
+ */
+export function weariness(at: RestLog, now: number): { tires: boolean; awake: number } {
+  const since = at.awake;
+  if (since === undefined || since === null || since > now) return { tires: false, awake: now };
+  if (now - since < DAY_H * HOUR) return { tires: false, awake: since };
+  const next = since + DAY_H * HOUR;
+  return { tires: true, awake: now - next < DAY_H * HOUR ? next : now };
 }
 
 const ft = (scene: any): number => Number(scene?.grid?.distance) || 5;
@@ -84,42 +132,73 @@ const middle = (t: any) => {
 const feetApart = (a: { x: number; y: number }, b: { x: number; y: number }, scene: any): number =>
   (Math.hypot(a.x - b.x, a.y - b.y) / (Number(scene?.grid?.size) || 100)) * ft(scene);
 
-/** The characters who rest together with this one: those within 60 ft, each once. */
-function partyOf(tok: any): any[] {
-  const here = middle(tok);
-  const seen = new Set<string>();
-  return [...(tok.parent?.tokens ?? [])].filter((t: any) => {
-    if (t.actor?.type !== "character" || !t.actor.hasPlayerOwner || seen.has(t.actor.uuid))
-      return false;
-    if (t.id !== tok.id && (t.hidden || feetApart(middle(t), here, t.parent) > SAFE_FT))
-      return false;
-    seen.add(t.actor.uuid);
-    return true;
-  });
-}
-
-/** Steeds, defenders and hirelings of these characters: they rest when their master does. */
-function companionsOf(party: any[]): any[] {
-  const scene = party[0]?.parent;
-  return [...(scene?.tokens ?? [])].filter(
-    (t: any) =>
-      t.actor?.type === "npc" &&
-      !isForceToken(t) &&
-      Number(t.actor.system?.attributes?.hp?.value) > 0 &&
-      party.some(
-        (p) =>
-          belongsTo(t, p.actor) || t.flags?.[MODULE_ID]?.hireling?.employerActor === p.actor.id,
-      ),
-  );
-}
-
 const HURTING: [string, string][] = [
   ["burning", "is on fire"],
   ["suffocation", "cannot breathe"],
 ];
 
-function factsFor(kind: RestKind, party: any[]): RestFacts {
-  const scene = party[0].parent;
+const hpOf = (actor: any): number => Number(actor?.system?.attributes?.hp?.value) || 0;
+const restLog = (actor: any): RestLog => actor?.flags?.[MODULE_ID]?.rest ?? {};
+const worldNow = (): number => Number(game.time?.worldTime) || 0;
+const isDead = (actor: any): boolean =>
+  Boolean(actor.statuses?.has?.("dead")) || Number(actor.system?.attributes?.death?.failure) >= 3;
+
+const needs = (actor: any): number =>
+  hoursNeeded(
+    [...(actor.items ?? [])].map((i: any) => String(i.name)),
+    actor.type === "character"
+      ? String(
+          [...(actor.items ?? [])].find((i: any) => i.type === "race")?.name ??
+            actor.system?.details?.race?.name ??
+            "",
+        )
+      : String(actor.system?.details?.type?.subtype ?? ""),
+  );
+
+/** The player at the table who plays this character: its own, or an owner who has no character set. */
+function playerOf(actor: any): any | null {
+  const on = [...(game.users ?? [])].filter((u: any) => u.active && !u.isGM);
+  return (
+    on.find((u: any) => u.character?.id === actor?.id) ??
+    on.find((u: any) => !u.character && actor?.testUserPermission?.(u, "OWNER")) ??
+    null
+  );
+}
+
+/** One token for each character that is being played, wherever in the world it stands. */
+function played(): any[] {
+  const out = new Map<string, any>();
+  for (const s of game.scenes ?? [])
+    for (const t of s.tokens ?? [])
+      if (t.actor?.type === "character" && playerOf(t.actor))
+        if (!out.has(t.actor.uuid) || s.active) out.set(t.actor.uuid, t);
+  return [...out.values()];
+}
+
+/** The characters around this one, within 60 ft: whose middle and footing decide whether a place is safe. */
+function around(tok: any): any[] {
+  const here = middle(tok);
+  return [...(tok.parent?.tokens ?? [])].filter(
+    (t: any) =>
+      t.actor?.type === "character" &&
+      t.actor.hasPlayerOwner &&
+      (t.id === tok.id || (!t.hidden && feetApart(middle(t), here, t.parent) <= SAFE_FT)),
+  );
+}
+
+/** Whether a fight is on that concerns these players: on the scene, or with any of their characters in it. */
+function fightOn(scene: any): boolean {
+  const theirs = new Set(played().map((t) => t.actor.uuid));
+  return [...(game.combats ?? [])].some(
+    (c: any) =>
+      c.started &&
+      (c.scene?.id === scene.id || c.combatants?.some?.((x: any) => theirs.has(x.actor?.uuid))),
+  );
+}
+
+function dangersFor(tok: any): Dangers {
+  const scene = tok.parent;
+  const party = around(tok);
   const mids = party.map(middle);
   const centre = {
     x: mids.reduce((s, m) => s + m.x, 0) / mids.length,
@@ -127,7 +206,7 @@ function factsFor(kind: RestKind, party: any[]): RestFacts {
   };
   const foes = [...(scene.tokens ?? [])]
     .filter((t: any) => t.actor && Number(t.disposition) === -1 && !t.actor.hasPlayerOwner)
-    .filter((t: any) => Number(t.actor.system?.attributes?.hp?.value) > 0)
+    .filter((t: any) => hpOf(t.actor) > 0)
     .map((t: any) => feetApart(middle(t), centre, scene));
   let danger: string | null = null;
   for (const t of party) {
@@ -137,24 +216,17 @@ function factsFor(kind: RestKind, party: any[]): RestFacts {
     else if (harm) danger = `${t.name} ${harm[1]}`;
     if (danger) break;
   }
-  const now = Number(game.time?.worldTime) || 0;
   return {
-    kind,
-    fighting: [...(game.combats ?? [])].some((c: any) => c.started && c.scene?.id === scene.id),
+    fighting: fightOn(scene),
     hostileFt: foes.length ? Math.min(...foes) : null,
     danger,
-    party: party.map((t) => {
-      const at = Number(t.actor.flags?.[MODULE_ID]?.longRestAt);
-      const a = t.actor.system?.attributes ?? {};
-      return {
-        name: String(t.name),
-        hp: Number(a.hp?.value) || 0,
-        dead: Boolean(t.actor.statuses?.has?.("dead")) || Number(a.death?.failure) >= 3,
-        stable: Boolean(t.actor.statuses?.has?.("stable")) || Number(a.death?.success) >= 3,
-        // A clock that was set back says nothing about when they slept.
-        sinceLongH: Number.isFinite(at) && at <= now ? (now - at) / HOUR : null,
-      };
-    }),
+    dying: party
+      .filter((t) => {
+        const death = t.actor.system?.attributes?.death ?? {};
+        const stable = t.actor.statuses?.has?.("stable") || Number(death.success) >= 3;
+        return hpOf(t.actor) <= 0 && !isDead(t.actor) && !stable;
+      })
+      .map((t) => String(t.name)),
   };
 }
 
@@ -170,16 +242,15 @@ export function undoOf(actor: any, was: any): Record<string, unknown>[] {
     "system.attributes.hp",
     "system.attributes.hd",
     "system.attributes.death",
-    "system.attributes.exhaustion",
     "system.spells",
     "system.resources",
   ]) {
     const old = get(was, path);
     if (old !== undefined && !same(old, get(now, path))) data[path] = old;
   }
-  const slept = get(was, `flags.${MODULE_ID}.longRestAt`) ?? null;
-  if (!same(slept, get(now, `flags.${MODULE_ID}.longRestAt`) ?? null))
-    data[`flags.${MODULE_ID}.longRestAt`] = slept;
+  const kept = get(was, `flags.${MODULE_ID}.rest`) ?? null;
+  if (!same(kept, get(now, `flags.${MODULE_ID}.rest`) ?? null))
+    data[`flags.${MODULE_ID}.rest`] = kept;
   if (Object.keys(data).length) ops.push({ op: "update", uuid: actor.uuid, data });
   for (const old of was.items ?? []) {
     const item = (now.items ?? []).find((i: any) => i._id === old._id);
@@ -200,23 +271,38 @@ export function undoOf(actor: any, was: any): Record<string, unknown>[] {
     if (Object.keys(d).length)
       ops.push({ op: "update", uuid: `${actor.uuid}.Item.${old._id}`, data: d });
   }
-  for (const e of was.effects ?? [])
-    if (!(now.effects ?? []).some((x: any) => x._id === e._id))
+  // dnd5e 6 keeps exhaustion as an effect with a level.
+  const tired = (e: any) => (e.statuses ?? []).includes("exhaustion");
+  for (const e of was.effects ?? []) {
+    const left = (now.effects ?? []).find((x: any) => x._id === e._id);
+    if (!left)
       ops.push({ op: "create", documentName: "ActiveEffect", parentUuid: actor.uuid, data: e });
+    else if (tired(e) && !same(e.system?.level, left.system?.level))
+      ops.push({
+        op: "update",
+        uuid: `${actor.uuid}.ActiveEffect.${e._id}`,
+        data: { "system.level": e.system?.level },
+      });
+  }
+  for (const e of now.effects ?? [])
+    if (tired(e) && !(was.effects ?? []).some((x: any) => x._id === e._id))
+      ops.push({ op: "delete", uuid: `${actor.uuid}.ActiveEffect.${e._id}` });
   return ops;
 }
 
-/** Spend hit dice while a whole one would be of use: an average roll that is not wasted. */
+/** Spend hit dice while a whole one would be of use: an average roll that is not wasted. Creatures roll unseen. */
 async function spendHitDice(actor: any): Promise<number> {
   const con = Number(actor.system?.abilities?.con?.mod) || 0;
+  const quiet = actor.type === "character" ? {} : { create: false };
   let spent = 0;
   for (let n = 0; n < 20; n++) {
     const { hp, hd } = actor.system.attributes;
-    const largest =
-      Number(String(hd?.largestAvailable ?? hd?.denomination ?? 8).replace(/\D/g, "")) || 8;
+    if (!(Number(hd?.value) > 0)) break;
+    const size =
+      Number(String(hd.largestAvailable ?? hd.denomination ?? 8).replace(/\D/g, "")) || 8;
     const missing = Number(hp.effectiveMax ?? hp.max) - Number(hp.value);
-    if (missing < Math.max(1, Math.floor(largest / 2) + 1 + con)) break;
-    const r = await actor.rollHitDie({}, { configure: false }, {});
+    if (missing < Math.max(1, Math.floor(size / 2) + 1 + con)) break;
+    const r = await actor.rollHitDie({}, { configure: false }, quiet);
     if (!r || (Array.isArray(r) && !r.length)) break;
     spent++;
   }
@@ -242,77 +328,199 @@ function restOver(actor: any): Promise<boolean> {
     });
   });
 }
-let last: { kind: RestKind; scene: string; at: number } | null = null;
 
-/** The party around `tok` rests, if it may: what a verb returns, or a refusal. On the Gamemaster's client. */
-export async function restParty(
-  tok: any,
-  kind: RestKind,
-  hitDice = true,
-): Promise<{ summary: string; playerSummary: string; undo: Record<string, unknown>[] }> {
-  const scene = tok.parent;
-  if (last && last.kind === kind && last.scene === scene.id && Date.now() - last.at < SAME_REST_MS)
-    refuse(`The party has just taken that ${kind} rest together.`);
-  const party = partyOf(tok);
-  const verdict = ruling(factsFor(kind, party));
-  if (!verdict.ok) {
-    log(`${kind} rest denied: ${verdict.why}`);
-    refuse(verdict.why);
+/** Short rests a day at this table: Rest Recovery's number where it has one. */
+function maxShorts(): number {
+  try {
+    if (game.modules.get("rest-recovery")?.active)
+      return (
+        Number(game.settings.get("rest-recovery", "max-short-rests-per-long-rest")) || SHORT_RESTS
+      );
+  } catch {
+    // An older or newer Rest Recovery without that setting.
   }
-  last = { kind, scene: scene.id, at: Date.now() };
-  const config = (CONFIG as any).DND5E?.restTypes?.[kind] ?? {};
+  return SHORT_RESTS;
+}
+
+/** One creature's rest, carried out by dnd5e (and Rest Recovery). Returns what it gave, in words, or null. */
+async function restOne(
+  actor: any,
+  name: string,
+  kind: RestKind,
+  hitDice: boolean,
+  end: number,
+  undo: Record<string, unknown>[],
+  summoned: boolean,
+): Promise<string | null> {
+  const was = actor.toObject();
+  const hp0 = hpOf(actor);
+  let line: string | null = null;
+  try {
+    const dice = kind === "short" && hitDice ? await spendHitDice(actor) : 0;
+    const over = restOver(actor);
+    const begun = await actor.initiateRest({
+      type: kind,
+      dialog: false,
+      chat: false,
+      advanceTime: false,
+      advanceBastionTurn: false,
+      autoHD: false,
+      [MODULE_ID]: true,
+    });
+    if (begun && (await over)) {
+      if (actor.type === "character")
+        await actor.update({ [`flags.${MODULE_ID}.rest`]: noted(restLog(actor), kind, end) });
+      const hp = actor.system.attributes.hp;
+      const now = hp0 === Number(hp.value) ? `${hp.value}` : `${hp0} → ${hp.value}`;
+      line = `${name} ${now}/${hp.effectiveMax ?? hp.max} hit points${dice ? ` (${dice} hit dice)` : ""}`;
+    } else warn(`${name}: dnd5e, or a module, did not carry out the rest`);
+  } catch (err) {
+    warn(`${name} could not rest:`, err);
+  }
+  // A steed may be gone by the time anyone undoes this: it would stop the others from being put back.
+  if (!summoned) undo.push(...undoOf(actor, was));
+  return line;
+}
+
+type Answer = "dice" | "keep" | "no";
+
+/** Players asked whether they rest too, by question. */
+const joining = new Map<string, { user: string; done: (a: Answer) => void }>();
+
+/** Ask a player whether their character rests. No answer: it does, and keeps its hit dice. */
+function askToJoin(user: any, name: string, kind: RestKind, hours: number): Promise<Answer> {
+  return new Promise((resolve) => {
+    const id = foundry.utils.randomID();
+    const done = (a: Answer) => {
+      clearTimeout(timer);
+      joining.delete(id);
+      resolve(a);
+    };
+    const timer = setTimeout(() => done("keep"), JOIN_MS + 5000);
+    joining.set(id, { user: user.id, done });
+    game.socket?.emit(SOCKET, { type: "rest-join", id, to: user.id, name, kind, hours });
+  });
+}
+
+let last: { kind: RestKind; at: number } | null = null;
+let busy = false;
+
+interface Asked {
+  /** The one who asked has said how: no question for them. Absent: they are asked about their hit dice. */
+  hitDice?: boolean;
+}
+
+interface Outcome {
+  summary: string;
+  playerSummary: string;
+  undo: Record<string, unknown>[];
+}
+
+/** The world rests, asked for by the player of `tok`, if it may: what a verb returns, or a refusal. */
+export async function restParty(tok: any, kind: RestKind, o: Asked = {}): Promise<Outcome> {
+  if (busy) refuse("The party is settling down to rest already.");
+  if (last && last.kind === kind && Date.now() - last.at < SAME_REST_MS)
+    refuse(`The party has just taken that ${kind} rest together.`);
+  busy = true;
+  try {
+    return await rest(tok, kind, o);
+  } finally {
+    busy = false;
+  }
+}
+
+async function rest(tok: any, kind: RestKind, o: Asked): Promise<Outcome> {
+  const scene = tok.parent;
+  const shorts = maxShorts();
+  const due = (actor: any) =>
+    notDue(kind, { hp: hpOf(actor), dead: isDead(actor), log: restLog(actor) }, worldNow(), shorts);
+  const deny = (why: string): never => {
+    log(`${kind} rest denied: ${why}`);
+    return refuse(why);
+  };
+  const threat = unsafe(dangersFor(tok));
+  if (threat) deny(threat);
+  const mine = due(tok.actor);
+  if (mine) deny(`${tok.name} cannot take a ${kind} rest: ${mine}.`);
+
   let variant = "normal";
   try {
     variant = String(game.settings.get("dnd5e", "restVariant") || "normal");
   } catch {
     // The setting is dnd5e's own; without it, the usual hours.
   }
-  const minutes = Number(config.duration?.[variant]) || (kind === "long" ? 480 : 60);
-  const ends = (Number(game.time?.worldTime) || 0) + minutes * 60;
-  const resting = party.filter((t) => verdict.rests.includes(String(t.name)));
+  const book = Number((CONFIG as any).DND5E?.restTypes?.[kind]?.duration?.[variant]);
+  const full = book || (kind === "long" ? 480 : 60);
+  // An elf's four hours are of the usual eight: of a gritty week, or an epic hour, the same share.
+  const minutesFor = (actor: any) => (kind === "long" ? (full * needs(actor)) / 8 : full);
+
+  // Who else is being played: asked, unless it would do them no good.
+  const left: string[] = [];
+  const rests = new Map<string, { t: any; dice: boolean }>();
+  const others = played().filter((t) => t.actor.uuid !== tok.actor.uuid);
+  const askMe = o.hitDice === undefined && kind === "short" ? playerOf(tok.actor) : null;
+  const table = [...others, ...(askMe ? [tok] : [])];
+  if (!askMe) rests.set(tok.actor.uuid, { t: tok, dice: Boolean(o.hitDice) });
+  await Promise.all(
+    table.map(async (t) => {
+      const no =
+        due(t.actor) ??
+        (t.parent.id === scene.id ? null : unsafe(dangersFor(t)) && "in no safe place");
+      if (no) return void left.push(`${t.name} gets nothing from it: ${no}`);
+      const a = await askToJoin(playerOf(t.actor), String(t.name), kind, full / 60);
+      if (a === "no") left.push(`${t.name} stays up`);
+      else rests.set(t.actor.uuid, { t, dice: a === "dice" });
+    }),
+  );
+  if (!rests.has(tok.actor.uuid)) deny(`${tok.name} would rather not rest after all.`);
+  // They had half a minute to answer: a fight may have begun.
+  const since = unsafe(dangersFor(tok));
+  if (since) deny(since);
+
+  // As long as the one who needs most; a party of elves is up again after four hours.
+  const minutes = Math.max(...[...rests.values()].map((r) => minutesFor(r.t.actor)));
+  const end = worldNow() + minutes * 60;
   const undo: Record<string, unknown>[] = [];
   const told: string[] = [];
-  const rest = async (t: any): Promise<void> => {
-    const actor = t.actor;
-    const was = actor.toObject();
-    const hp0 = Number(actor.system.attributes.hp.value);
-    let line = `${t.name}: the rest failed`;
-    try {
-      const dice = kind === "short" && hitDice ? await spendHitDice(actor) : 0;
-      const over = restOver(actor);
-      const begun = await actor.initiateRest({
-        type: kind,
-        dialog: false,
-        chat: false,
-        advanceTime: false,
-        advanceBastionTurn: false,
-        autoHD: false,
-        [MODULE_ID]: true,
-      });
-      const result = Boolean(begun) && (await over);
-      if (!result) warn(`${t.name}: dnd5e, or a module, did not carry out the rest`);
-      if (result && kind === "long" && actor.type === "character")
-        await actor.update({ [`flags.${MODULE_ID}.longRestAt`]: ends });
-      const hp = actor.system.attributes.hp;
-      const now = hp0 === Number(hp.value) ? `${hp.value}` : `${hp0} → ${hp.value}`;
-      if (result)
-        line = `${t.name} ${now}/${hp.effectiveMax ?? hp.max} hit points${dice ? ` (${dice} hit dice)` : ""}`;
-    } catch (err) {
-      warn(`${t.name} could not rest:`, err);
-    }
-    told.push(line);
-    // A steed may be gone by the time anyone undoes this: it would stop the others from being put back.
-    if (!calledBy(t)) undo.push(...undoOf(actor, was));
-  };
-  // All at once, as they would: one after the other, four people's hit dice took half a minute.
-  await Promise.all([...resting, ...companionsOf(resting)].map(rest));
+  const jobs = [...rests.values()].map(({ t, dice }) => async () => {
+    const line = await restOne(t.actor, String(t.name), kind, dice, end, undo, false);
+    told.push(line ?? `${t.name}: the rest failed`);
+  });
+  // Everyone else on the scene, friend and foe: the hours pass for them too. Who needs longer than that
+  // gets a short rest's due.
+  const seen = new Set([...rests.keys(), ...others.map((t) => t.actor.uuid), tok.actor.uuid]);
+  let more = 0;
+  for (const t of scene.tokens ?? []) {
+    const a = t.actor;
+    if (!a || !["npc", "character"].includes(a.type) || seen.has(a.uuid) || isForceToken(t))
+      continue;
+    seen.add(a.uuid);
+    if (!(Number(a.system?.attributes?.hp?.max) > 0) || due(a)) continue;
+    const theirs: RestKind = kind === "long" && minutesFor(a) <= minutes ? "long" : "short";
+    more++;
+    // Hit dice belong to a character's player; a creature has nobody else to spend them.
+    jobs.push(async () => {
+      await restOne(a, String(t.name), theirs, a.type === "npc", end, undo, Boolean(calledBy(t)));
+    });
+  }
+  // Eight at a time: one after the other, four people's hit dice alone took half a minute.
+  const queue = [...jobs];
+  await Promise.all(
+    Array.from({ length: 8 }, async () => {
+      for (let job = queue.shift(); job; job = queue.shift()) await job();
+    }),
+  );
   await game.time.advance(minutes * 60);
-  last = { kind, scene: scene.id, at: Date.now() };
-  const hours = minutes >= 60 ? `${minutes / 60} hour(s)` : `${minutes} minute(s)`;
-  const left = verdict.left.map((x) => `${x.name} gets nothing from it: ${x.why}`);
-  const text = `The party takes a ${kind} rest (${hours}). ${[...told, ...left].join("; ")}.`;
-  log(text);
-  return { summary: text, playerSummary: text, undo };
+  last = { kind, at: Date.now() };
+  const h = minutes / 60;
+  const long = `${Number.isInteger(h) ? h : h.toFixed(1)} hour${h === 1 ? "" : "s"}`;
+  const text = `A ${kind} rest: ${long} go by. ${[...told, ...left].join("; ")}.`;
+  log(`${text} ${more} others on the scene rested`);
+  return {
+    summary: `${text} Everyone else on the scene (${more}) rested too.`,
+    playerSummary: text,
+    undo,
+  };
 }
 
 const inCharge = (): boolean => Boolean(game.modules.get("noodlr")?.api?.host?.inCharge?.());
@@ -325,14 +533,14 @@ export const restVerb = {
   name: "take_rest",
   audience: "player",
   summary:
-    "The party takes a short rest (1 hour) or a long rest (8 hours), when the players say they want to. Code decides whether the place is safe and who is due one, moves the clock on and restores everyone nearby; tell the players what it answers.",
+    "A short rest (1 hour) or a long rest (8 hours; 4 for a party of elves), when the players say they want one. Code decides whether the place is safe and who is due one, asks the other players, moves the clock on for everybody and restores who rested; tell the players what it answers.",
   params: [
     { name: "kind", type: "string", required: true, description: "short or long" },
     {
       name: "hit_dice",
       type: "string",
       description:
-        "short rest: none if the players want to keep their hit dice; else spent as needed",
+        "short rest: none if this player wants to keep their hit dice; else spent as needed",
     },
     {
       name: "character",
@@ -351,7 +559,7 @@ export const restVerb = {
       owned.find((t: any) => t.actor.id === ctx.user?.character?.id) ??
       owned[0];
     if (!tok) refuse("You have no character on this scene.");
-    return restParty(tok, kindOf(args.kind), wantsDice(args.hit_dice));
+    return restParty(tok, kindOf(args.kind), { hitDice: wantsDice(args.hit_dice) });
   },
 };
 
@@ -360,7 +568,7 @@ export const restButtonVerb = {
   name: "party_rest",
   audience: "gm",
   hidden: true,
-  summary: "The party around a character rests, asked for with the button on its sheet.",
+  summary: "A rest asked for with the button on a character's sheet.",
   params: [
     { name: "token", type: "string", required: true, description: "the character's token uuid" },
     { name: "kind", type: "string", required: true, description: "short or long" },
@@ -372,6 +580,76 @@ export const restButtonVerb = {
   },
 };
 
+/** A day without a long rest: one level of exhaustion, in the ledger like anything else. */
+export const wearyVerb = {
+  name: "no_sleep",
+  audience: "gm",
+  hidden: true,
+  summary: "A character has gone a day without a long rest: one level of exhaustion.",
+  params: [{ name: "actor", type: "string", required: true, description: "the actor's uuid" }],
+  async execute(args: Record<string, unknown>) {
+    const actor = await (globalThis as any).fromUuid(String(args.actor));
+    if (actor?.type !== "character") throw new Error("no such character");
+    const was = actor.toObject();
+    const level = (Number(actor.system?.attributes?.exhaustion) || 0) + 1;
+    await actor.update({ "system.attributes.exhaustion": level });
+    // dnd5e writes the level to an effect of its own, after the update has come back.
+    for (let n = 0; n < 20 && Number(actor.system.attributes.exhaustion) !== level; n++)
+      await new Promise((r) => setTimeout(r, 150));
+    const text = `${actor.name} has gone a day without a long rest: exhaustion ${level}.`;
+    return { summary: text, playerSummary: text, undo: undoOf(actor, was) };
+  },
+};
+
+const runVerb = (name: string, args: Record<string, unknown>, scene?: any): Promise<any> =>
+  game.modules.get("noodlr").api.verbs.run(name, args, { source: MODULE_ID, scene });
+
+const post = (text: string) =>
+  ChatMessage.create({ content: `<p>${foundry.utils.escapeHTML(text)}</p>` });
+
+let checking: Promise<void> = Promise.resolve();
+
+/** As the clock moves: who has been up for a day. With a human Gamemaster there it is only noted. */
+async function checkWeary(): Promise<void> {
+  const now = worldNow();
+  const applies = inCharge() && Boolean(game.settings.get(MODULE_ID, SETTINGS.noSleep));
+  for (const t of played()) {
+    const actor = t.actor;
+    if (isDead(actor)) continue;
+    const at = restLog(actor);
+    const w = weariness(at, now);
+    if (w.awake === at.awake) continue;
+    await actor.update({ [`flags.${MODULE_ID}.rest.awake`]: w.awake });
+    const level = Number(actor.system?.attributes?.exhaustion) || 0;
+    const immune = actor.system?.traits?.ci?.value?.has?.("exhaustion");
+    if (!w.tires || !applies || immune || level >= MAX_WEARY) continue;
+    const r = await runVerb("no_sleep", { actor: actor.uuid }, t.parent);
+    log(String(r?.summary));
+    if (r?.ok) await post(String(r.playerSummary || r.summary));
+  }
+}
+
+/** While nobody plays a character, it sleeps when it should: the time away is not held against it. */
+async function awayAndBack(user: any, connected: boolean): Promise<void> {
+  const actor = user?.character;
+  if (!actor || user.isGM) return;
+  const away = { ...((game.settings.get(MODULE_ID, SETTINGS.restAway) as object) ?? {}) } as Record<
+    string,
+    number
+  >;
+  const left = away[user.id];
+  if (!connected) away[user.id] = worldNow();
+  else if (left === undefined) return;
+  else {
+    delete away[user.id];
+    const gone = worldNow() - left;
+    const awake = restLog(actor).awake;
+    if (gone > 0 && awake !== undefined)
+      await actor.update({ [`flags.${MODULE_ID}.rest.awake`]: Math.min(worldNow(), awake + gone) });
+  }
+  await game.settings.set(MODULE_ID, SETTINGS.restAway, away);
+}
+
 /** On the Gamemaster's client: answer a player's rest button. */
 async function answerButton(msg: any, senderId: string): Promise<void> {
   const reply = (r: Record<string, unknown>) =>
@@ -382,32 +660,82 @@ async function answerButton(msg: any, senderId: string): Promise<void> {
   const tok: any = await (globalThis as any).fromUuid(String(msg.token ?? ""));
   if (!user || tok?.actor?.type !== "character" || !tok.actor.testUserPermission(user, "OWNER"))
     return;
-  const r = await game.modules
-    .get("noodlr")
-    .api.verbs.run(
-      "party_rest",
-      { token: tok.uuid, kind: kindOf(msg.kind) },
-      { source: MODULE_ID, scene: tok.parent },
-    );
+  const r = await runVerb("party_rest", { token: tok.uuid, kind: kindOf(msg.kind) }, tok.parent);
   const text = String(r?.playerSummary || r?.summary || "You cannot rest now.");
   reply({ text, ok: Boolean(r?.ok) });
-  if (r?.ok) await ChatMessage.create({ content: `<p>${foundry.utils.escapeHTML(text)}</p>` });
+  if (r?.ok) await post(text);
+}
+
+/** On a player's client: does your character rest too? */
+function showJoin(msg: any): void {
+  let said = false;
+  const say = (answer: Answer) => {
+    if (said) return;
+    said = true;
+    game.socket?.emit(SOCKET, { type: "rest-joined", id: msg.id, answer });
+  };
+  const short = msg.kind === "short";
+  const name = foundry.utils.escapeHTML(String(msg.name ?? "Your character"));
+  const dialog = new foundry.applications.api.DialogV2({
+    window: { title: short ? "A short rest" : "A long rest" },
+    content: short
+      ? `<p>The party takes a short rest. Does ${name} rest too? The hour goes by either way, and nobody has more than ${maxShorts()} a day.</p>`
+      : `<p>The party takes a long rest. Does ${name} rest too? The night goes by either way; a day without a long rest costs a level of exhaustion.</p>`,
+    buttons: short
+      ? [
+          { action: "dice", label: "Rest and spend hit dice as needed", default: true },
+          { action: "keep", label: "Rest and keep my hit dice" },
+          { action: "no", label: "Stay up" },
+        ]
+      : [
+          { action: "keep", label: "Rest", default: true },
+          { action: "no", label: "Stay up" },
+        ],
+    submit: (answer: Answer) => say(answer),
+  });
+  void dialog.render({ force: true });
+  setTimeout(() => {
+    say("keep");
+    void dialog.close();
+  }, JOIN_MS);
 }
 
 /** Rests asked for with the button, waiting for the Gamemaster's client. */
 const asked = new Map<string, (r: any) => void>();
 
-/** On the Gamemaster's side and back: requests and answers. */
+/** Requests and answers between the players' clients and the Gamemaster's, and the clock. */
 export function watchRests(): void {
   game.socket?.on(SOCKET, (msg: any, senderId: string) => {
+    const fromGm = Boolean(game.users?.get(senderId)?.isGM);
     if (msg?.type === "rest-ask" && game.users?.activeGM?.isSelf)
       void answerButton(msg, senderId).catch((e) => warn("a rest could not be answered:", e));
-    else if (
-      msg?.type === "rest-answer" &&
-      msg.to === game.user?.id &&
-      game.users?.get(senderId)?.isGM
-    )
+    else if (msg?.type === "rest-answer" && msg.to === game.user?.id && fromGm)
       asked.get(String(msg.id))?.(msg);
+    else if (msg?.type === "rest-join" && msg.to === game.user?.id && fromGm) showJoin(msg);
+    else if (msg?.type === "rest-joined") {
+      const q = joining.get(String(msg.id));
+      if (q?.user === senderId)
+        q.done(["dice", "no"].includes(msg.answer) ? (msg.answer as Answer) : "keep");
+    }
+  });
+  Hooks.on("updateWorldTime", () => {
+    if (!game.users?.activeGM?.isSelf) return;
+    checking = checking.then(checkWeary).catch((e) => warn("who is tired could not be told:", e));
+  });
+  Hooks.on("userConnected", (user: any, connected: boolean) => {
+    if (!game.users?.activeGM?.isSelf) return;
+    checking = checking
+      .then(() => awayAndBack(user, connected))
+      .catch((e) => warn(`${user?.name}'s time away was not noted:`, e));
+  });
+  // A rest a human Gamemaster ran, or a player with one at the table: noted where it was carried out.
+  Hooks.on("dnd5e.restCompleted", (actor: any, result: any, config: any) => {
+    if (config?.[MODULE_ID] === true || actor?.type !== "character" || !actor.isOwner) return;
+    const kind = result?.type ?? config?.type;
+    if (kind !== "short" && kind !== "long") return;
+    void actor
+      .update({ [`flags.${MODULE_ID}.rest`]: noted(restLog(actor), kind, worldNow()) })
+      .catch((e: any) => warn(`${actor.name}'s rest was not noted:`, e));
   });
 }
 
@@ -423,19 +751,19 @@ export function watchRestButtons(): void {
       const tok = actor?.token ?? actor?.getActiveTokens?.(false, true)?.[0];
       if (!game.users?.activeGM || actor?.type !== "character" || !tok) return undefined;
       const id = foundry.utils.randomID();
-      const own = () => void actor.initiateRest({ type: kind.toLowerCase(), [MODULE_ID]: true });
-      // No answer: an older version on the Gamemaster's side, or none. The long one: a party's rest takes a while.
+      // Let through by a human Gamemaster's client: not ours, so it is noted when it is done.
+      const own = () => void actor.initiateRest({ type: kind.toLowerCase(), [MODULE_ID]: "own" });
+      const notify = (text: string) => (globalThis as any).ui?.notifications?.warn(text);
+      // The others are asked first, and a whole scene's rest takes a while.
       const timer = setTimeout(() => {
         asked.delete(id);
-        (globalThis as any).ui?.notifications?.warn(
-          "The Gamemaster did not answer about the rest. Try again.",
-        );
-      }, 60_000);
+        notify("The Gamemaster did not answer about the rest. Try again.");
+      }, 120_000);
       asked.set(id, (r) => {
         clearTimeout(timer);
         asked.delete(id);
         if (r.own) own();
-        else if (!r.ok) (globalThis as any).ui?.notifications?.warn(String(r.text));
+        else if (!r.ok) notify(String(r.text));
       });
       game.socket?.emit(SOCKET, {
         type: "rest-ask",

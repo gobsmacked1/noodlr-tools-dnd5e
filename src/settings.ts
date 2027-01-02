@@ -89,6 +89,21 @@ export function registerSettings(): void {
     type: Boolean,
     default: true,
   });
+  game.settings.register(MODULE_ID, SETTINGS.noSleep, {
+    name: "NOODLR_TOOLS.Settings.NoSleep.Name",
+    hint: "NOODLR_TOOLS.Settings.NoSleep.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+  });
+  /** When each player left the table, in world time. */
+  game.settings.register(MODULE_ID, SETTINGS.restAway, {
+    scope: "world",
+    config: false,
+    type: Object,
+    default: {},
+  });
   game.settings.register(MODULE_ID, SETTINGS.ambushLaunch, {
     scope: "world",
     config: false,

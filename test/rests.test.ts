@@ -2,55 +2,63 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 (globalThis as any).Hooks ??= { on() {}, once() {} };
-const { ruling, undoOf } = await import("../src/rests");
+const { hoursNeeded, notDue, noted, shortsToday, undoOf, unsafe, weariness } =
+  await import("../src/rests");
 
-const one = (name: string, o: any = {}) => ({
-  name,
-  hp: 10,
-  dead: false,
-  stable: false,
-  sinceLongH: null,
-  ...o,
-});
-const facts = (o: any = {}) => ({
-  kind: "short" as const,
-  fighting: false,
-  hostileFt: null,
-  danger: null,
-  party: [one("Ann"), one("Bo")],
-  ...o,
-});
-const why = (o: any) => {
-  const r = ruling(facts(o));
-  return r.ok ? "" : r.why;
-};
+const H = 3600;
+const calm = { fighting: false, hostileFt: null, danger: null, dying: [] };
 
 test("no rest in hostile territory", () => {
-  assert.match(why({ fighting: true }), /fight on/);
-  assert.match(why({ hostileFt: 55 }), /no safe place/);
-  assert.equal(why({ hostileFt: 60 }), "");
-  assert.match(why({ danger: "Ann stands in Lava" }), /Ann stands in Lava/);
-  assert.match(why({ party: [one("Ann"), one("Bo", { hp: 0 })] }), /Bo is dying/);
+  assert.equal(unsafe(calm), null);
+  assert.match(unsafe({ ...calm, fighting: true })!, /fight on/);
+  assert.match(unsafe({ ...calm, hostileFt: 55 })!, /no safe place/);
+  assert.equal(unsafe({ ...calm, hostileFt: 60 }), null);
+  assert.match(unsafe({ ...calm, danger: "Ann stands in Lava" })!, /Ann stands in Lava/);
+  assert.match(unsafe({ ...calm, dying: ["Bo"] })!, /Bo is dying/);
 });
 
-test("who gets something out of a rest", () => {
-  const party = [
-    one("Ann"),
-    one("Bo", { hp: 0, stable: true }),
-    one("Cy", { hp: 0, dead: true }),
-    one("Di", { sinceLongH: 9.5 }),
-  ];
-  const long = ruling(facts({ kind: "long", party }));
-  assert.ok(long.ok);
-  assert.deepEqual(long.rests, ["Ann"]);
-  assert.match(long.left.find((x) => x.name === "Di")!.why, /7 h to go/);
-  const short = ruling(facts({ party }));
-  assert.ok(short.ok);
-  assert.deepEqual(short.rests, ["Ann", "Di"]);
-  assert.match(why({ kind: "long", party: [one("Di", { sinceLongH: 1 })] }), /15 more hour/);
-  assert.equal(why({ kind: "long", party: [one("Di", { sinceLongH: 16 })] }), "");
+test("how long a long rest takes: elves trance", () => {
+  assert.equal(hoursNeeded(["Darkvision", "Trance"]), 4);
+  assert.equal(hoursNeeded([], "High Elf"), 4);
+  assert.equal(hoursNeeded([], "Half-Elf"), 8);
+  assert.equal(hoursNeeded([], "Dwarf"), 8);
+  assert.equal(hoursNeeded(["Sentry's Rest"]), 6);
 });
 
+test("who is due a rest: two short ones a day, a long one every sixteen hours", () => {
+  const now = 100 * H;
+  assert.equal(notDue("long", { hp: 5 }, now), null);
+  assert.match(notDue("long", { hp: 5, log: { long: now - 9.5 * H } }, now)!, /7 h to go/);
+  assert.equal(notDue("long", { hp: 5, log: { long: now - 16 * H } }, now), null);
+  assert.equal(notDue("long", { hp: 5, log: { long: now + H } }, now), null, "a clock set back");
+  assert.match(notDue("short", { hp: 0 }, now)!, /unconscious/);
+  const two = { shorts: [now - 5 * H, now - 2 * H] };
+  assert.match(notDue("short", { hp: 5, log: two }, now)!, /2 short rests/);
+  assert.equal(notDue("short", { hp: 5, log: two }, now, 3), null);
+  assert.equal(shortsToday({ shorts: [now - 25 * H, now - 2 * H] }, now), 1);
+  assert.equal(shortsToday({ ...two, long: now - H }, now), 0, "a long rest since");
+  assert.deepEqual(noted(two, "long", now), { long: now, shorts: [], awake: now });
+  assert.equal(noted({ awake: 3 }, "short", now).awake, 3, "a short rest is no sleep");
+});
+
+test("a day without a long rest tires, once each time the clock moves", () => {
+  const now = 100 * H;
+  assert.deepEqual(weariness({}, now), { tires: false, awake: now });
+  assert.deepEqual(weariness({ awake: now - 23 * H }, now), { tires: false, awake: now - 23 * H });
+  assert.deepEqual(weariness({ awake: now - 26 * H }, now), { tires: true, awake: now - 2 * H });
+  assert.deepEqual(weariness({ awake: now - 90 * H }, now), { tires: true, awake: now });
+  assert.deepEqual(weariness({ awake: now + H }, now), { tires: false, awake: now });
+});
+
+test("exhaustion is undone: a level given back, a level taken away", () => {
+  const e = (level: number) => ({ _id: "x", statuses: ["exhaustion"], system: { level } });
+  const of = (was: any[], now: any[]): any[] =>
+    undoOf({ uuid: "Actor.x", toObject: () => ({ effects: now }) }, { effects: was });
+  assert.deepEqual(of([e(2)], [e(1)]), [
+    { op: "update", uuid: "Actor.x.ActiveEffect.x", data: { "system.level": 2 } },
+  ]);
+  assert.deepEqual(of([], [e(1)]), [{ op: "delete", uuid: "Actor.x.ActiveEffect.x" }]);
+});
 test("a rest is undone to the last hit die", () => {
   const was = {
     system: { attributes: { hp: { value: 3, max: 30 } }, spells: { spell1: { value: 0 } } },

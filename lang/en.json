@@ -25,6 +25,8 @@
   "NOODLR_TOOLS.Surprise.Characters": "Caught off guard: {names}. Disadvantage on initiative.",
   "NOODLR_TOOLS.Surprise.Foes": "You catch them completely off guard! They have disadvantage on initiative.",
   "NOODLR_TOOLS.Surprise.Creatures": "Surprised: {names}.",
+  "NOODLR_TOOLS.Settings.NoSleep.Name": "Exhaustion without a long rest",
+  "NOODLR_TOOLS.Settings.NoSleep.Hint": "With no human Gamemaster at the table, a character whose player is connected and who goes 24 hours of game time without a long rest gains a level of exhaustion (at most five levels this way, and none if immune). Time a player spends away from the table does not count. With a human Gamemaster present nothing is applied.",
   "NOODLR_TOOLS.Settings.TidyAreas.Name": "Clear old opportunity-attack areas",
   "NOODLR_TOOLS.Settings.TidyAreas.Hint": "Gambit's Premades gives every combatant a map region named \"OA Region\" as a fight starts, and leaves some behind when it ends. With this on, the leftovers are deleted when the world loads, when a scene is shown or activated, and at the start and end of a fight; the one each creature is using stays. Only regions made by Gambit's Premades are touched. Does nothing without that module.",
   "NOODLR_TOOLS.Settings.NpcIdle.Name": "NPC idle life",
