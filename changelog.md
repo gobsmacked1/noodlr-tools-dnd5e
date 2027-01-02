@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.25.0
+
+- **Ready.** On their turn in a fight, players tell the assistant what they ready and for what: "I ready my bow and shoot the first goblin who comes through the door." It judges whether the rules allow it. A weapon, a spell, a move or anything else an action can do goes off as the character's reaction before their next turn, or is lost. A readied spell costs its slot at once and takes concentration.
+- **The player decides when the moment comes:** the game asks for 15 seconds, and without an answer nothing goes off.
+- **Triggers:** someone comes within range or into view, moves, attacks, casts a spell, opens a door, falls, or starts its turn; any other trigger the character could perceive is judged by the creatures' model as things happen.
+- **Creatures ready an attack only when they can reach nobody,** for instance to wait behind a door. Whoever walks up to a readied blow takes it before striking.
+- **A heal for a fallen ally is kept** when a character the module plays gives a spell slot to both its action and its bonus action. The attack used to win.
+- The turn menu says when a second spell slot is not allowed, and the message about a rest no longer tells how many creatures rested.
+
 ## 0.24.0
 
 - **When a human Gamemaster moves the clock on, it is a journey, not a punishment.** From 8 hours on, outside a fight, everyone alive on the active scene has the benefits of a safe long rest with food and water: hit points, spell slots and uses are back, hunger and thirst are gone, and each night takes a level of exhaustion away. The action ledger can undo it, and a setting turns it off, for correcting a wrong date.

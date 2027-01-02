@@ -226,6 +226,8 @@ function sourceOf(actor: any, status: string, tokens: any[]): Set<string> {
 export interface SnapshotOptions {
   partyStoodDown?: boolean;
   yields?: boolean;
+  /** An activity whose slot has been spent already (a readied spell). */
+  paid?: string;
   /** What the one who chooses calls a creature (a player does not know every name). */
   nameOf?: (token: any) => string;
 }
@@ -256,7 +258,7 @@ export function snapshot(
   } catch {
     // Midi absent: NPC turns never get this far without it.
   }
-  const sheet = readSheet(actor, { midi, items: isCharacter || tier.items });
+  const sheet = readSheet(actor, { midi, items: isCharacter || tier.items, paid: opts.paid });
   const options = new Map(sheet.options.map((x) => [x.snap.key, x]));
   const snaps: ActivitySnap[] = sheet.options.map((x) => x.snap);
 
@@ -460,6 +462,7 @@ export function snapshot(
     flies: ground?.motion.fly || undefined,
     unusable: sheet.unusable,
     creatures: creatureSnaps,
+    canReady: isCharacter || tier.tier >= 3,
     canHelp:
       (isCharacter || tier.items) &&
       creatureSnaps.some((c) => c.side === "ally") &&

@@ -396,7 +396,7 @@ const LABEL_NOISE = /^(midi )?(attack|cast|use|save|damage|heal|utility|check|ex
 /** Read what `actor` can do on a turn. `items`: whether it thinks to use what it carries. */
 export function readSheet(
   actor: any,
-  o: { midi?: MidiConfig; items?: boolean; name?: string } = {},
+  o: { midi?: MidiConfig; items?: boolean; name?: string; paid?: string } = {},
 ): Sheet {
   const midi = o.midi ?? {};
   const sys = actor?.system ?? {};
@@ -510,7 +510,8 @@ export function readSheet(
       const scene = (globalThis as any).canvas?.scene;
       const there = calledWith(scene, item);
       const strikesOn = Boolean(there) && isForce(item) && a.type === "attack";
-      if (!strikesOn && (!hasResources(a, cast) || isFollowUpStep(a))) continue;
+      const spent = o.paid !== undefined && a.uuid === o.paid;
+      if (!strikesOn && !spent && (!hasResources(a, cast) || isFollowUpStep(a))) continue;
       const calling = callingOf(item, a);
       if (calling) {
         if (there || concentratesOn(actor, item)) {

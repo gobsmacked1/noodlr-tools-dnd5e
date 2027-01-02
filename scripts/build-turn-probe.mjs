@@ -19,6 +19,7 @@ const result = await build({
     contents: `export { snapshot, roleOf } from "./src/snapshot";
 export { describeMenu, validateChoice, fallbackChoice } from "./src/menu";
 export { callCompanions, carryOut } from "./src/act";
+export { hold, holdAttack, readiedDone, readyVerb, watchReady } from "./src/ready";
 export { restJourney, restNight, restParty, wearyVerb } from "./src/rests";
 export { inWords } from "./src/turn";
 export { watchSummons, calledBy, catchUp } from "./src/summons";
@@ -70,7 +71,12 @@ async function probe(NoodlrTurn, PART, NAMES) {
     for (const a of foundry.applications.instances.values()) {
       const n = a.constructor.name;
       if (!a.rendered || a.probeDone) continue;
-      if (!/(RollConfiguration|RollChoice|Reaction|Automation|RollModify)Dialog/.test(n)) continue;
+      if (
+        !/(RollConfiguration|RollChoice|Reaction|Automation|RollModify)Dialog/.test(n) &&
+        !/^Mastery/.test(a.title ?? "") &&
+        n !== "DialogApp"
+      )
+        continue;
       a.probeDone = true;
       const b = [...(a.element?.querySelectorAll("button") ?? [])].filter(
         (x) => !x.closest(".window-header"),
@@ -462,6 +468,243 @@ async function probe(NoodlrTurn, PART, NAMES) {
       await NoodlrTurn.carryOut(c, s, new AbortController().signal);
       await sleep(800);
       log.push(`   fighter from 4,26 to ${fighter._source.x / g},${fighter._source.y / g}`);
+    }
+
+    // Ready: a blow before the blow of whoever walks up; a fireball paid for in advance; a friend's attack; a
+    // trigger only the model can judge; and what is held until the next turn is lost.
+    if (PART === "ready") {
+      NoodlrTurn.watchReady();
+      const own = (n) => ({ ...game.actors.getName(n).toObject(), ownership: { default: 0 } });
+      const knight = await bring("mm", "Knight", 10, 10, 1);
+      const wizard = await bring("", "PT Wizard", 5, 16, 1, own("PT Wizard"));
+      const archer = await bring("mm", "Knight", 4, 20, 1);
+      const ogre = await bring("mm", "Ogre", 16, 10, -1);
+      const second = await bring("mm", "Ogre", 22, 20, -1);
+      const third = await bring("mm", "Ogre", 25, 21, -1);
+      await fight([knight, wizard, archer, ogre, second, third]);
+      const held = (t) => t.flags?.["noodlr-tools-dnd5e"]?.ready?.label ?? "nothing";
+      const slots = () =>
+        Object.entries(wizard.actor.system.spells)
+          .filter(([, v]) => v.max > 0)
+          .map(([k, v]) => `${k} ${v.value}/${v.max}`)
+          .join(" ");
+      const option = (t, re) =>
+        [
+          ...NoodlrTurn.snapshot({ token: t, actor: t.actor }, () => true, {
+            yields: false,
+          }).options.values(),
+        ].find((o) => re.test(o.snap.label) && o.snap.timing === "action");
+      const all = [knight, wizard, archer, ogre, second, third];
+      const since = (n) =>
+        game.messages.contents
+          .slice(n)
+          .filter((m) => m.type === "usage")
+          .map((m) => `${m.speaker.alias}: ${m.getAssociatedItem?.()?.name}`)
+          .join("; ") || "nothing";
+      const state = () =>
+        `${hp(all)}; knight holds ${held(knight)}, wizard holds ${held(wizard)}, archer holds ${held(archer)}`;
+
+      await take(knight);
+      const sword = option(knight, /^Greatsword/);
+      await NoodlrTurn.holdAttack(knight, sword.snap, sword.activity);
+      await sleep(600);
+      log.push(`1 before: ${state()}`);
+      let n = game.messages.size;
+      await play(
+        ogre,
+        (s) => ({
+          action: {
+            use: key(s, /^Greatclub/),
+            targets: [[...s.creatures].find(([, d]) => d.id === knight.id)[0]],
+          },
+        }),
+        "the Ogre walks up to the Knight and strikes",
+        [ogre, knight],
+      );
+      log.push(
+        `   used in this order: ${since(n)}; ${state()}; the Knight's reaction used: ${MidiQOL.hasUsedReaction(knight.actor)}`,
+      );
+
+      await take(wizard);
+      const ball = option(wizard, /^Fireball/);
+      log.push(
+        `2 slots ${slots()}; Fireball ${ball ? `reaches ${ball.snap.area?.reachFt} ft` : "not offered"}`,
+      );
+      if (ball) {
+        const undo = await NoodlrTurn.hold(
+          wizard,
+          {
+            kind: "option",
+            label: ball.snap.label,
+            uuid: ball.activity.uuid,
+            rangeFt: 80,
+            melee: false,
+            aims: "enemy",
+            target: null,
+            on: "approaches",
+            who: "enemy",
+            text: "an ogre comes within 80 feet",
+          },
+          ball.activity,
+          true,
+        );
+        await sleep(800);
+        log.push(
+          `   held: slots ${slots()}; concentrates on ${[...wizard.actor.concentration.items].map((i) => i.name)}; undo ${undo.length} steps`,
+        );
+        n = game.messages.size;
+        await take(second);
+        await second.move({ x: 18 * g, y: 20 * g });
+        await sleep(1000);
+        await NoodlrTurn.readiedDone();
+        await sleep(1500);
+        log.push(
+          `   the second Ogre at 18,20: ${since(n)}; slots ${slots()}; concentrates on ${[...wizard.actor.concentration.items].map((i) => i.name).join() || "nothing"}; ${state()}`,
+        );
+      }
+
+      await take(archer);
+      const bow = option(archer, /^Heavy Crossbow|^Longbow|^Light Crossbow/) ?? option(archer, /./);
+      // Beside the Ogre, so that its sword reaches when its friend strikes.
+      await archer.move(
+        { x: ogre._source.x - g, y: ogre._source.y + g, action: "displace" },
+        { animate: false },
+      );
+      await sleep(600);
+      await NoodlrTurn.hold(
+        archer,
+        {
+          kind: "option",
+          label: bow.snap.label,
+          uuid: bow.activity.uuid,
+          rangeFt: bow.snap.rangeFt ?? 5,
+          melee: Boolean(bow.snap.melee),
+          aims: "enemy",
+          target: null,
+          on: "attacks",
+          who: "ally",
+          text: "a friend attacks someone",
+        },
+        bow.activity,
+      );
+      await sleep(600);
+      log.push(`3 the archer holds ${held(archer)} (range ${bow.snap.rangeFt})`);
+      n = game.messages.size;
+      await play(
+        knight,
+        (s) => ({
+          action: {
+            use: key(s, /^Greatsword/),
+            targets: [[...s.creatures].find(([, d]) => d.id === ogre.id)[0]],
+          },
+        }),
+        "the Knight strikes at the Ogre",
+        [ogre],
+      );
+      await NoodlrTurn.readiedDone();
+      await sleep(1500);
+      const last = game.messages.contents.filter((m) => m.type === "usage").at(-1);
+      log.push(
+        `   ${since(n)}; ${state()}; targets on a card: ${JSON.stringify(last?.system?.targets ?? last?.flags?.dnd5e?.targets ?? null)?.slice(0, 160)}`,
+      );
+
+      await MidiQOL.removeReactionUsed(archer.actor, true);
+      await archer.update({ "flags.noodlr-tools-dnd5e.ready": null });
+      await take(archer);
+      await NoodlrTurn.hold(archer, {
+        kind: "words",
+        label: "blows the horn",
+        rangeFt: 30,
+        melee: false,
+        aims: "any",
+        target: null,
+        on: "other",
+        who: "anyone",
+        text: "an ogre strikes at somebody",
+      });
+      await sleep(500);
+      n = game.messages.size;
+      await play(
+        ogre,
+        (s) => ({
+          action: {
+            use: key(s, /^Greatclub/),
+            targets: [[...s.creatures].find(([, d]) => d.id === knight.id)[0]],
+          },
+        }),
+        "the Ogre strikes again",
+        [knight],
+      );
+      await NoodlrTurn.readiedDone();
+      log.push(
+        `4 by the model's judgement: archer holds ${held(archer)}; said: ${
+          game.messages.contents
+            .slice(n)
+            .filter((m) => /horn/.test(m.content))
+            .map((m) => m.content)
+            .join() || "nothing"
+        }`,
+      );
+
+      await take(wizard);
+      const ray = option(wizard, /^(Ray of Frost|Fire Bolt|Chill Touch|Shocking Grasp)/);
+      await NoodlrTurn.hold(
+        wizard,
+        {
+          kind: "option",
+          label: ray.snap.label,
+          uuid: ray.activity.uuid,
+          rangeFt: 5,
+          melee: false,
+          aims: "enemy",
+          target: null,
+          on: "approaches",
+          who: "enemy",
+          text: "someone comes near",
+        },
+        ray.activity,
+      );
+      await sleep(600);
+      const before = `${held(wizard)}, concentrating ${wizard.actor.concentration.items.size}`;
+      for (let k = 0; k < all.length; k++) {
+        await combat.nextTurn();
+        await sleep(500);
+        if (combat.combatant.tokenId === wizard.id) break;
+      }
+      await NoodlrTurn.readiedDone();
+      await sleep(500);
+      const t1 = Date.now();
+      while (wizard.actor.concentration.items.size && Date.now() - t1 < 8000) await sleep(200);
+      log.push(`   concentration gone after ${Date.now() - t1} ms more`);
+      log.push(
+        `5 held ${before}; at its next turn ${held(wizard)}, concentrating ${wizard.actor.concentration.items.size}, effects ${wizard.actor.effects.map((e) => e.name).join(", ") || "none"}`,
+      );
+
+      const guest = game.users.find((u) => /^Guest/.test(u.name));
+      await wizard.actor.update({ ownership: { default: 0, [guest.id]: 3 } });
+      await sleep(400);
+      const ask = async (args) => {
+        try {
+          const ctx = { scene, user: guest, speakers: [] };
+          const r = await NoodlrTurn.readyVerb.execute(args, ctx);
+          const f = wizard.flags["noodlr-tools-dnd5e"].ready;
+          log.push(
+            `6 ${JSON.stringify(args)}: ${r.summary} [${f.kind}, ${f.on}, ${f.who === third.id ? "the third ogre" : f.who}, ${f.rangeFt} ft]`,
+          );
+        } catch (e) {
+          log.push(`6 ${JSON.stringify(args)}: REFUSED ${e.message}`);
+        }
+      };
+      await ask({ action: "cast Fireball", trigger: "when they bunch up", on: "approaches" });
+      await ask({ action: "Misty Step", trigger: "when it comes near", on: "approaches" });
+      await ask({
+        action: "move away",
+        trigger: "if an ogre comes close",
+        on: "approaches",
+        within_ft: 10,
+      });
+      await ask({ action: "pull the lever", trigger: "when the door opens", on: "opens_door" });
+      await ask({ action: "Wish", trigger: "when it attacks", on: "attacks" });
     }
 
     // A large creature and a medium one on one side of the wall, their friend on the other.

@@ -343,7 +343,7 @@ export function inWords(c: Choice, snap: Snapshot): string {
     const list = u.attacks ?? [u];
     const groups = new Map<string, number>();
     for (const x of list) {
-      const what = `${label(x.use)}${x.targets?.length ? ` on ${x.targets.join(", ")}` : ""}`;
+      const what = `${u.ready ? `readies ${label(u.ready)}` : label(x.use)}${x.targets?.length ? ` on ${x.targets.join(", ")}` : ""}`;
       groups.set(what, (groups.get(what) ?? 0) + 1);
     }
     return [...groups].map(([w, n]) => (n > 1 ? w.replace(/( on |$)/, ` ×${n}$1`) : w)).join(", ");

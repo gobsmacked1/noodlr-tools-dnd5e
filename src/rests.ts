@@ -132,7 +132,7 @@ const isDead = (actor: any): boolean =>
   Boolean(actor.statuses?.has?.("dead")) || Number(actor.system?.attributes?.death?.failure) >= 3;
 
 /** The player at the table who plays this character: its own, or an owner who has no character set. */
-function playerOf(actor: any): any | null {
+export function playerOf(actor: any): any | null {
   const on = [...(game.users ?? [])].filter((u: any) => u.active && !u.isGM);
   return (
     on.find((u: any) => u.character?.id === actor?.id) ??

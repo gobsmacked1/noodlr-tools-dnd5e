@@ -155,6 +155,8 @@ export interface NpcSnap {
   creatures: CreatureSnap[];
   /** Ways out of the fight it is offered this turn (morale.ts). */
   morale?: { flee: boolean; surrender: boolean; mercy: boolean };
+  /** It has wits enough to hold an attack back for whoever comes (Ready). */
+  canReady?: boolean;
   /** It may take the Help action (tier 3+, an ally in sight): on an enemy within 5 ft. */
   canHelp?: boolean;
 }
@@ -174,6 +176,8 @@ export interface Use {
   /** An activity key, "multiattack", a standard action, or "none". */
   use: string;
   targets?: string[];
+  /** Ready only: the option it holds back. */
+  ready?: string;
   /** Multiattack only: the attacks it makes, in order. */
   attacks?: { use: string; targets?: string[] }[];
 }
@@ -229,6 +233,32 @@ function areaOpen(a: ActivitySnap, npc: NpcSnap, budget: number): boolean {
   return npc.creatures.some(
     (c) => c.side === "enemy" && standing(c) && c.distanceFt <= a.area!.reachFt + budget,
   );
+}
+
+/**
+ * Attacks worth holding back (Ready): only when it can reach nobody with any of them this turn (user,
+ * 2027-01-01: sparingly), and only ones that cost nothing.
+ */
+export function readyKeys(npc: NpcSnap): string[] {
+  if (!npc.canReady) return [];
+  const foes = npc.creatures.filter((c) => c.side === "enemy" && standing(c));
+  if (!foes.length && !npc.fighting) return [];
+  const attacks = npc.activities.filter(
+    (a) =>
+      a.timing === "action" &&
+      a.aims !== "ally" &&
+      (a.targeted || a.area) &&
+      !a.afterHit &&
+      !a.calls &&
+      !a.teleportFt,
+  );
+  const open = (a: ActivitySnap) =>
+    a.area ? areaOpen(a, npc, npc.speedFt) : foes.some((c) => reachable(a, c, npc.speedFt));
+  if (attacks.some(open)) return [];
+  return attacks
+    .filter((a) => a.targeted && !a.slot && !a.limited && a.proficient !== false)
+    .sort((a, b) => (b.harm ?? 0) - (a.harm ?? 0))
+    .map((a) => a.key);
 }
 
 /**
@@ -329,6 +359,17 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
     if (timing === "bonus" && npc.bonusMoves?.includes(use as CommonAction)) {
       if (use === "hide") checkHide();
       return { use };
+    }
+    if (timing === "action" && !within && use === "ready") {
+      const keys = readyKeys(npc);
+      if (!keys.length) throw new Error("there is no call to ready anything now");
+      const want = String(u.ready ?? "")
+        .trim()
+        .toLowerCase();
+      const key = keys.find(
+        (k) => k.toLowerCase() === want || byKey.get(k)?.label.toLowerCase() === want,
+      );
+      return { use, ready: key ?? keys[0] };
     }
     if (timing === "action" && !within && use === "help") {
       if (!npc.canHelp) throw new Error("you cannot help anyone now");
@@ -739,6 +780,11 @@ export function describeMenu(npc: NpcSnap): string {
     "- dodge: take the Dodge action",
   );
   if (cover) lines.push(`- hide: ${cover}`);
+  const holds = readyKeys(npc);
+  if (holds.length)
+    lines.push(
+      `- ready: you can reach nobody now: hold an attack back for the first foe who comes within its range, as your reaction ("ready": ${holds.join(" or ")})`,
+    );
   if (npc.canHelp)
     lines.push(
       "- help: feint at an enemy within 5 ft (targets: that enemy) so your allies' next attack on it has advantage",

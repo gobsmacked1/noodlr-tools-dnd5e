@@ -48,6 +48,7 @@ import {
   watchRests,
   wearyVerb,
 } from "./rests";
+import { readyVerb, watchReady } from "./ready";
 import { callCompanions } from "./act";
 import { watchSummons } from "./summons";
 import { watchLeftovers } from "./tidy";
@@ -62,6 +63,7 @@ const FIGHT_FLAGS = [
   "noTarget",
   "insistOn",
   "afraidOf",
+  "ready",
 ];
 
 async function clearFightFlags(combat: any): Promise<void> {
@@ -103,7 +105,7 @@ Hooks.once("ready", () => {
   if (!registerOutcomes(api))
     log("noodlr 0.18.0 or later lets NPCs flee, surrender or show mercy (ledgered, with Undo)");
   if (api.verbs?.register) {
-    registerSocial(api, [helpVerb, searchVerb, pickLockVerb, forceDoorVerb, restVerb]);
+    registerSocial(api, [helpVerb, searchVerb, pickLockVerb, forceDoorVerb, restVerb, readyVerb]);
     for (const v of [
       dealingVerb,
       hirelingEndVerb,
@@ -115,6 +117,7 @@ Hooks.once("ready", () => {
     ])
       api.verbs.register(v);
     watchRests();
+    watchReady();
     watchDealings();
     watchHirelings();
   }

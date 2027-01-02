@@ -11,10 +11,10 @@ const RULES = `- You have one action, at most one bonus action, and your movemen
 const FORM = (
   extra: string,
 ) => `{"move": {"toward": "<creature>"} | {"away_from": "<creature>"} | null, "when": "before" | "after",
- "action": {"use": "<option key, multiattack, dash, disengage, dodge, hide${extra} or none>", "targets": ["<creature>"], "attacks": [{"use": "<key>", "targets": ["<creature>"]}]},
+ "action": {"use": "<option key, multiattack, dash, disengage, dodge, hide, ready${extra} or none>", "targets": ["<creature>"], "attacks": [{"use": "<key>", "targets": ["<creature>"]}], "ready": "<key>"},
  "bonus": {"use": "<bonus option>", "targets": ["<creature>"]} | null,
  "reason": "one short sentence"}
-("attacks" only for multiattack; "when" says whether the move comes before or after the action.)`;
+("attacks" only for multiattack; "ready" only for ready, which is there only when you can reach nobody; "when" says whether the move comes before or after the action.)`;
 
 export const NPC_SYSTEM = `You play one creature's turn in a Dungeons & Dragons 5e (2024) fight on Foundry VTT. Choose what it does this turn from its options; the game rolls and resolves everything.
 ${RULES}

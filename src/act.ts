@@ -23,6 +23,7 @@ import {
 } from "./party/battle";
 import { nearestFree, stands, wallBetween } from "./reach";
 import { HIDE_DC } from "./rules";
+import { holdAttack, readiedDone } from "./ready";
 import { typeOf } from "./sheet";
 import { bringForce, calledWith, callingOf, readyToCall } from "./summons";
 
@@ -169,7 +170,8 @@ export async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): 
     thrifty: c.move?.when === "after",
   };
   const step = async (what: string, fn: () => Promise<unknown>) => {
-    if (signal.aborted) return;
+    await readiedDone();
+    if (signal.aborted || fallen(snap.token)) return;
     try {
       await fn();
     } catch (err) {
@@ -310,6 +312,11 @@ async function act(u: Use, t: Turn): Promise<void> {
     if (enemy) await helpAgainst(snap.token, enemy);
     return;
   }
+  if (u.use === "ready") {
+    const o = snap.options.get(u.ready ?? "");
+    if (o) await holdAttack(snap.token, o.snap, o.activity);
+    return;
+  }
   if (u.use === "multiattack") {
     for (const a of u.attacks ?? []) {
       if (t.signal.aborted) return;
@@ -353,11 +360,45 @@ async function closeOn(t: Turn, target: any, rangeFt: number, melee: boolean): P
   return there();
 }
 
+/** Brought to 0 hit points in the middle of its own turn. */
+const fallen = (token: any): boolean => {
+  const hp = token.actor?.system?.attributes?.hp;
+  return Number(hp?.max) > 0 && Number(hp?.value) <= 0;
+};
+
 /** Use one option: on its targets, on another foe when the chosen one has fallen, or on an area. */
 async function use(u: Use, t: Turn): Promise<void> {
   const beams = t.snap.options.get(u.use)?.snap.volleys ?? 1;
   // The first beam pays for the spell; the others are the same casting.
-  for (let n = 0; n < beams && !t.signal.aborted; n++) if (!(await useOnce(u, t, n > 0))) return;
+  for (let n = 0; n < beams && !t.signal.aborted; n++) {
+    // Somebody may have readied an action for this: theirs comes first, and may be the end of it.
+    await readiedDone();
+    if (fallen(t.snap.token) || !(await useOnce(u, t, n > 0))) return;
+  }
+}
+
+/**
+ * What was readied goes off (ready.ts): one use of this activity from where it stands, out of its turn. Whether
+ * it happened.
+ */
+export async function release(
+  token: any,
+  activityUuid: string,
+  target: any | null,
+  paid: boolean,
+  perceives: (a: any, b: any) => boolean,
+): Promise<boolean> {
+  const snap = snapshot({ token, actor: token.actor }, perceives, {
+    yields: false,
+    paid: paid ? activityUuid : undefined,
+  });
+  const found = [...(snap?.options ?? [])].find(([, o]) => o.activity.uuid === activityUuid);
+  if (!snap || !found) return false;
+  const name = target && [...snap.creatures].find(([, d]) => d.id === target.id)?.[0];
+  if (!found[1].snap.area && found[1].snap.targeted && !name) return false;
+  const t: Turn = { snap, signal: AbortSignal.timeout(60_000), left: 0 };
+  await useOnce({ use: found[0], ...(name ? { targets: [name] } : {}) }, t, paid);
+  return Boolean(t.spent);
 }
 
 /** One use, or one beam of it (`paid`: the casting is paid for). False when it did not happen. */
