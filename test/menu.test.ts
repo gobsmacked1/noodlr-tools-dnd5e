@@ -167,6 +167,41 @@ test("healing reaches the living it can, never the dead; only a raising spell do
   assert.match(menu, /- Dead — ally, 10 ft, dead/);
 });
 
+test("a teleport brings a far foe within reach, or takes one away from all of them", () => {
+  const jaunt = {
+    key: "a9",
+    uuid: "u9",
+    label: "Teleport",
+    item: "Teleport",
+    timing: "bonus" as const,
+    rangeFt: null,
+    targeted: false,
+    maxTargets: 0,
+    aims: "ally" as const,
+    note: "",
+    teleportFt: 70,
+  };
+  const dog = { ...boss, speedFt: 20, activities: [boss.activities[0], jaunt] };
+  const bite = { use: "a1", targets: ["PT Wizard"] };
+  assert.throws(() => validateChoice({ action: bite }, dog), /out of reach/, "70 ft away");
+  const c = validateChoice({ action: bite, bonus: { use: "a9", targets: ["PT Wizard"] } }, dog);
+  assert.deepEqual(c.action, bite);
+  assert.deepEqual(c.bonus, { use: "a9", targets: ["PT Wizard"] });
+  const other = { use: "a9", targets: ["PT Fighter"] };
+  assert.throws(() => validateChoice({ action: bite, bonus: other }, dog), /out of reach/);
+  assert.deepEqual(
+    validateChoice({ action: { use: "dodge" }, bonus: { use: "Teleport" } }, dog).bonus,
+    {
+      use: "a9",
+    },
+  );
+  const short = { ...dog, activities: [boss.activities[0], { ...jaunt, teleportFt: 40 }] };
+  assert.throws(
+    () => validateChoice({ action: { use: "dodge" }, bonus: c.bonus }, short),
+    /too far away for Teleport/,
+  );
+  assert.match(describeMenu(dog), /- a9: Teleport — teleports you up to 70 ft/);
+});
 test("with no enemy in view, the fallback goes to the fight it hears", () => {
   const alone = { ...boss, creatures: [boss.creatures[2]] };
   assert.equal(fallbackChoice(alone).action.use, "dodge");

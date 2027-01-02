@@ -55,6 +55,8 @@ export interface ActivitySnap {
   volleys?: number;
   /** The only creature types it works on (Hold Person: humanoids). */
   only?: string[];
+  /** It takes the one who uses it up to this far in an instant: beside a creature, or away from its foes. */
+  teleportFt?: number;
   /** It brings back the dead (Revivify), and does nothing for the living. */
   raises?: boolean;
   /** A mark or curse on an enemy (Hunter's Mark, Hex): laid before the attacks it helps. */
@@ -231,6 +233,7 @@ function fillAttacks(
   attacks: { use: string; targets?: string[] }[],
   npc: NpcSnap,
   budget: number,
+  beside?: string,
 ): { use: string; targets?: string[] }[] {
   const multi = npc.multi;
   if (!multi) return attacks;
@@ -254,7 +257,7 @@ function fillAttacks(
         a.targeted &&
         !a.limited &&
         roomFor(multi, facts(), factsOf(a)) > 0 &&
-        (target ? reachable(a, target, budget) : false),
+        (target ? target.name === beside || reachable(a, target, budget) : false),
     );
     if (!next || !mark) break;
     out.push({ use: next.key, targets: [mark] });
@@ -292,6 +295,16 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
     Number(said(raw?.action) === "dash") +
     Number(said(raw?.bonus) === "dash" && Boolean(npc.bonusMoves?.includes("dash")));
   const budget = npc.speedFt * (1 + dashes);
+
+  // Teleporting next to someone first brings them within reach of whatever it does then.
+  const jaunt = npc.activities.find(
+    (a) =>
+      a.timing === "bonus" &&
+      a.teleportFt &&
+      [a.key, a.label.toLowerCase(), a.item?.toLowerCase()].includes(said(raw?.bonus)),
+  );
+  const goal = str([raw?.bonus?.targets].flat()[0], 80).toLowerCase();
+  const beside = jaunt ? npc.creatures.find((c) => c.name.toLowerCase() === goal)?.name : undefined;
 
   const checkHide = () => {
     if (npc.hideFt === undefined) return;
@@ -337,7 +350,7 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
         done.push(factsOf(a));
         return { use: one.use, ...(one.targets ? { targets: one.targets } : {}) };
       });
-      return { use, attacks: fillAttacks(attacks, npc, budget) };
+      return { use, attacks: fillAttacks(attacks, npc, budget, beside) };
     }
     // "a2: Greatsword", copied from the menu whole, means a2.
     const a = byKey.get(use) ?? byName(use, timing) ?? byKey.get(use.split(/[:\s]/)[0]);
@@ -354,6 +367,14 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
       if (!areaOpen(a, npc, budget)) throw new Error(`${a.label} would catch nobody`);
       return { use: a.key };
     }
+    if (a.teleportFt) {
+      const to = [u.targets].flat().filter(Boolean)[0];
+      if (!to || [SELF, "self", "me"].includes(str(to, 80).toLowerCase())) return { use: a.key };
+      const c = named(to);
+      if (c.distanceFt > a.teleportFt + 5)
+        throw new Error(`${c.name} is too far away for ${a.label} (${a.teleportFt} ft)`);
+      return { use: a.key, targets: [c.name] };
+    }
     if (!a.targeted || a.afterHit) return { use: a.key };
     const check = (t: unknown): string => {
       const own = [SELF, "self", "me", npc.name.toLowerCase()];
@@ -363,7 +384,7 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
         throw new Error(`${c.name} is dead: ${a.label} cannot help`);
       if (!fits(a, c)) throw new Error(`${a.label} is not meant for ${c.name}`);
       if (a.aims === "enemy" && !standing(c)) throw new Error(`${c.name} is down already`);
-      if (!reachable(a, c, budget))
+      if (!reachable(a, c, budget) && !(c.name === beside && (a.rangeFt ?? 0) >= 5))
         throw new Error(`${c.name} is out of reach for ${a.label} this turn`);
       return c.name;
     };
@@ -384,7 +405,7 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
       throw new Error(`${a.label} takes at most ${a.maxTargets} target(s)`);
     // One attack chosen where the sheet gives several: it makes them all.
     if (timing === "action" && !within && npc.multi && roomFor(npc.multi, [], factsOf(a)) > 0) {
-      const attacks = fillAttacks([{ use: a.key, targets }], npc, budget);
+      const attacks = fillAttacks([{ use: a.key, targets }], npc, budget, beside);
       if (attacks.length > 1) return { use: "multiattack", attacks };
     }
     return { use: a.key, targets };
@@ -591,6 +612,8 @@ export function describeMenu(npc: NpcSnap): string {
         : "",
     ].filter(Boolean);
     const head = `- ${a.key}: ${a.label}${traits.length ? ` (${traits.join("; ")})` : ""}${range}${tgt}${a.note ? ` — ${a.note}` : ""}`;
+    if (a.teleportFt)
+      return `${head} — teleports you up to ${a.teleportFt} ft, to where you can see; nobody strikes at you as you go. Targets: a creature, to appear beside it before your action; or nobody, to get away from your foes after it`;
     if (a.area) {
       const what = `${a.area.sizeFt}-ft ${a.area.shape}, aimed for you, no target needed`;
       const now = a.area.hits?.length

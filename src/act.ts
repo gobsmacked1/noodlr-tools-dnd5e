@@ -12,6 +12,7 @@ import {
   feetToStrike,
   groundOf,
   isUnseen,
+  landingSpot,
   OFF_SQUARE_FT,
   riseUp,
   walkAway,
@@ -188,10 +189,20 @@ export async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): 
     dashes && c.move && snap.npc.fighting && after?.side === "ally" && after.state !== "down",
   );
 
+  // Teleporting beside someone comes before everything it means to do there.
+  const jaunt = c.bonus ? snap.options.get(c.bonus.use)?.snap : undefined;
+  const beside = jaunt?.teleportFt ? c.bonus?.targets?.[0] : undefined;
+  if (beside) await step("teleporting", () => act(c.bonus!, t));
+
   // It chose a target it has to walk to: walk there first, whether or not it said so.
   const key = c.action.attacks?.[0]?.use ?? c.action.use;
   const toWalk = snap.npc.creatures.find((x) => x.name === mark)?.walkFt?.[key] ?? 0;
-  if (mark && toWalk > 0 && !(c.move?.when === "before" && c.move.toward === mark))
+  if (
+    mark &&
+    mark !== beside &&
+    toWalk > 0 &&
+    !(c.move?.when === "before" && c.move.toward === mark)
+  )
     await step("closing in", () => go({ toward: mark, when: "before" }));
   // Hiding is a walk of its own, to the cover the menu measured from here: a Worg backed off first and
   // then had no way left to it (2026-12-31).
@@ -204,7 +215,9 @@ export async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): 
   // so does a mark on the enemy (Hunter's Mark, Hex).
   const boon = c.bonus ? snap.options.get(c.bonus.use)?.snap : undefined;
   const early = Boolean(
-    boon?.timing === "bonus" && (boon.mark || (boon.aims === "ally" && !boon.targeted)),
+    boon?.timing === "bonus" &&
+    !boon.teleportFt &&
+    (boon.mark || (boon.aims === "ally" && !boon.targeted)),
   );
   if (early) await step("its bonus action", () => act(c.bonus!, t));
   t.spent = false;
@@ -214,7 +227,7 @@ export async function carryOut(c: Choice, snap: Snapshot, signal: AbortSignal): 
   if (other) await step("another action", () => instead(t, c));
   const second = c.bonus ? snap.options.get(c.bonus.use)?.snap : undefined;
   // The extra attack of a second Light weapon belongs to the attack it did not make.
-  if (c.bonus && !first && !early && !(other && second?.offhand))
+  if (c.bonus && !first && !early && !beside && !(other && second?.offhand))
     await step("its bonus action", () => act(c.bonus!, t));
   if (c.move?.when === "after" && !astray) await step("moving", () => go(c.move!));
   // A flier that is not in the thick of it ends its turn out of reach.
@@ -321,6 +334,7 @@ async function useOnce(u: Use, t: Turn, paid: boolean): Promise<boolean> {
   const option = snap.options.get(u.use);
   if (!option) return false;
   const { snap: o, activity } = option;
+  if (o.teleportFt) return blink(u, t);
   let targets: any[] = (u.targets ?? []).map((n) => snap.creatures.get(n)).filter(Boolean);
   let aimed: Aimed | null = null;
 
@@ -436,6 +450,49 @@ async function useOnce(u: Use, t: Turn, paid: boolean): Promise<boolean> {
     const [struck] = [...((done as any).hitTargets ?? [])].map((x: any) => x?.document ?? x);
     if (struck) t.hit = struck;
   }
+  return true;
+}
+
+/**
+ * Teleport: the place is worked out here, the use paid for and told through Midi QoL. Its own question
+ * ("where to?") is answered with nowhere, so that nothing waits for a click.
+ */
+async function blink(u: Use, t: Turn): Promise<boolean> {
+  const { snap } = t;
+  const { snap: o, activity, cast } = snap.options.get(u.use)!;
+  const other = snap.creatures.get(u.targets?.[0] ?? "") ?? null;
+  const spot = landingSpot(snap.token, other, o.teleportFt!, foesOf(snap.token));
+  if (!spot) {
+    log(`${snap.npc.name}: ${o.label} finds nowhere to come out; keeps it`);
+    return false;
+  }
+  const picture = snap.token.object;
+  if (picture) picture.planMovement = async () => null;
+  let done: any;
+  try {
+    done = await Promise.race([
+      (globalThis as any).MidiQOL.completeActivityUse(
+        activity,
+        {
+          ...(cast ? { cause: { activity: cast.relativeUUID, resources: true } } : {}),
+          midiOptions: { targetUuids: [], ignoreUserTargets: true, workflowOptions: HANDS_FREE },
+        },
+        { configure: false },
+        {},
+      ),
+      new Promise((r) => setTimeout(() => r("late"), USE_LIMIT_MS)),
+    ]);
+  } finally {
+    if (picture) delete picture.planMovement;
+  }
+  if (!done) {
+    warn(`${snap.npc.name}: Midi QoL refused ${o.label} (no workflow started)`);
+    (t.refused ??= new Set()).add(o.label);
+    return false;
+  }
+  t.spent = true;
+  await snap.token.move({ ...spot, action: "blink" });
+  log(`${snap.npc.name}: ${o.label}${other ? ` to ${other.name}` : " away from its foes"}`);
   return true;
 }
 

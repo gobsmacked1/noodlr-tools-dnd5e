@@ -472,6 +472,42 @@ export async function walkAway(
   return walk(gr, cut(wayTo(gr.field, target), budget, gr.stand, gr.field), height(target));
 }
 
+/**
+ * Where to come out of a teleport of up to `rangeFt`: beside `other`, away from the rest of `foes`; without
+ * `other`, as far from all of them as it gets, out of their sight for preference. Only where it can see, and
+ * nowhere dangerous. Null: no such place.
+ */
+export function landingSpot(
+  doc: any,
+  other: any | null,
+  rangeFt: number,
+  foes: any[],
+): { x: number; y: number } | null {
+  const gr = groundOf(doc, 1);
+  if (!gr) return null;
+  const here = gr.field.cells[0];
+  const far = Math.min(40, Math.floor(rangeFt / gr.ft));
+  const rest = foes.filter((f) => f.id !== other?.id);
+  const sight = (CONFIG as any).Canvas?.polygonBackends?.sight;
+  const spots: { c: Cell; worth: number }[] = [];
+  for (let di = -far; di <= far; di++)
+    for (let dj = -far; dj <= far; dj++) {
+      const c = { i: here.i + di, j: here.j + dj };
+      if ((!di && !dj) || c.i < 0 || c.j < 0 || !gr.stand(c)) continue;
+      if (other && !strikes(gr, c, other, gr.ft, true)) continue;
+      const near = rest.length ? Math.min(...rest.map((f) => feet(gr, c, f))) : 0;
+      const hid = !other && near > gr.ft * 2 && unseenAt(gr, c, foes) ? 30 : 0;
+      // Of equal places the nearest: no further than it has to.
+      spots.push({ c, worth: near + hid - Math.max(Math.abs(di), Math.abs(dj)) / 100 });
+    }
+  spots.sort((a, b) => b.worth - a.worth);
+  const seen = spots.find(
+    ({ c }) =>
+      !sight?.testCollision?.(gr.centre(here), gr.centre(c), { type: "sight", mode: "any" }),
+  );
+  return seen ? { x: seen.c.i * gr.g, y: seen.c.j * gr.g } : null;
+}
+
 /** How high a flier goes to be out of everyone's reach below. */
 const PERCH_FT = 20;
 

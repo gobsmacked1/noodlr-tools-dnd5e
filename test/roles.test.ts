@@ -4,7 +4,7 @@ import { bestAim, covers, shapeOf, type Area } from "../src/area";
 import { advise, inRole } from "../src/doctrine";
 import { validateChoice, type ActivitySnap, type NpcSnap } from "../src/menu";
 import { classify, type RoleFacts } from "../src/roles";
-import { averageOf, castThrough, hasResources, isReady } from "../src/sheet";
+import { averageOf, castThrough, hasResources, isReady, teleportFtOf } from "../src/sheet";
 import { speedOf } from "../src/tiers";
 
 const facts = (x: Partial<RoleFacts>): RoleFacts => ({
@@ -206,4 +206,13 @@ test("damage averages and speeds", () => {
   assert.equal(averageOf(""), 0);
   const actor = (movement: any) => ({ system: { attributes: { movement } } });
   assert.equal(speedOf(actor({ walk: 0, fly: 0 })), 0, "restrained: it goes nowhere");
+});
+
+test("what teleports the one who uses it, and how far", () => {
+  const use = (name: string, a: any) => teleportFtOf({ name }, a);
+  assert.equal(use("Teleport", { type: "teleport", teleport: { value: 40 } }), 40, "a Blink Dog");
+  assert.equal(use("Teleport", { type: "teleport", range: { value: 40 } }), 40);
+  assert.equal(use("Misty Step", { type: "utility" }), 30);
+  assert.equal(use("Teleportation Circle", { type: "utility" }), 0);
+  assert.equal(use("Misty Step", { type: "attack" }), 0);
 });

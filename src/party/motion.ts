@@ -54,7 +54,8 @@ export function motionOf(doc: any): Motion {
     z,
     low,
     high: Math.min(high, low + SKY_FT),
-    leapFt: held ? 0 : speed("jump") || Number(sys.abilities?.str?.value) || 0,
+    // dnd5e's own "jump" speed is the jump from standing: half the Strength score.
+    leapFt: held ? 0 : Math.max(2 * speed("jump"), Number(sys.abilities?.str?.value) || 0),
   };
 }
 

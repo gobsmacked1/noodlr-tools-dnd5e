@@ -149,6 +149,25 @@ export function isFollowUpStep(activity: any): boolean {
   return listOf(item).some((a: any) => a !== activity && a.consumption?.spellSlot === true);
 }
 
+/** Spells that move their caster in an instant, where the sheet has them as a plain use: how far, in feet. */
+const BLINKS: [RegExp, number][] = [
+  [/^misty step\b/i, 30],
+  [/^fey step\b/i, 30],
+  [/^shadow step\b/i, 60],
+  [/^far step\b/i, 60],
+  [/^dimension door\b/i, 500],
+];
+
+/** How far this takes the one who uses it, in an instant, or 0: it is no teleport of its own. */
+export function teleportFtOf(item: any, activity: any): number {
+  if (activity.type === "teleport") {
+    const far = Number(activity.teleport?.value ?? activity.range?.value);
+    return Number.isFinite(far) && far > 0 ? far : 0;
+  }
+  if (activity.type !== "utility") return 0;
+  return BLINKS.find(([re]) => re.test(String(item.name)))?.[1] ?? 0;
+}
+
 /** Spells that bring back the dead; every other healing needs a living creature. */
 const RAISES = /^(revivify|raise dead|(true )?resurrection|reincarnate)\b/i;
 
@@ -494,7 +513,32 @@ export function readSheet(
         unusable.add(item.name);
         continue;
       }
-      // Rations and rope; and what waits for someone to place it (a summoning, a teleport).
+      const blink = teleportFtOf(item, a);
+      if (blink) {
+        const level = item.type === "spell" ? Number(item.system.level) || 0 : 0;
+        const method = String(item.system?.method ?? "");
+        push(
+          {
+            uuid: a.uuid,
+            label: level ? `${item.name} [level ${level} spell]` : item.name,
+            timing,
+            rangeFt: null,
+            targeted: false,
+            maxTargets: 0,
+            aims: "ally",
+            note: "",
+            teleportFt: blink,
+            item: item.name,
+            via: cast?.item?.name,
+            slot: Boolean(level && !cast && ["spell", "pact", ""].includes(method)) || undefined,
+            limited: Boolean(a.uses?.max || item.system?.uses?.max || cast?.uses?.max) || undefined,
+          },
+          a,
+          cast,
+        );
+        continue;
+      }
+      // Rations and rope; and what waits for someone to place it (a summoning).
       if (!isForFights(item, a)) continue;
       if (a.target?.template?.type && (!area || !harmful || LINGERS.test(item.name))) continue;
       const targeted =
