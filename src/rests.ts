@@ -514,7 +514,7 @@ async function rest(tok: any, kind: RestKind, o: Asked): Promise<Outcome> {
   last = { kind, at: Date.now() };
   const h = minutes / 60;
   const long = `${Number.isInteger(h) ? h : h.toFixed(1)} hour${h === 1 ? "" : "s"}`;
-  const text = `A ${kind} rest: ${long} go by. ${[...told, ...left].join("; ")}.`;
+  const text = `A ${kind} rest: ${long} ${h === 1 ? "goes" : "go"} by. ${[...told, ...left].join("; ")}.`;
   log(`${text} ${more} others on the scene rested`);
   return {
     summary: `${text} Everyone else on the scene (${more}) rested too.`,

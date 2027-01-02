@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.22.0
+
+- **Everyone rests.** With no human Gamemaster, a rest one player asks for moves the clock on for everybody, and every creature on the scene rests, hostiles too. The other players are asked whether their character rests and whether to spend hit dice; without an answer in 30 seconds it rests and keeps them. Not while a fight is on, here or wherever one of the players' characters is in one.
+- **Two short rests a day** for each character, or Rest Recovery's own number where that is set.
+- **Elves need four hours** (Trance), warforged six. A long rest takes as long as whoever rests needs most; creatures that need longer get a short rest's due.
+- **A day without a long rest costs a level of exhaustion**, for characters whose player is connected and who are not immune; never beyond level five. Time away from the table does not count. A setting turns it off.
+- **Companions and hirelings walk round walls** to keep up with their master, instead of stopping at the first corner.
+- **Creatures keep to the way they planned.** Foundry straightens a route that touches a map region, which sent creatures into walls, or straight through a foe or a fire they meant to go round. Large creatures no longer stop with a wall through their space, or step out on its other side.
+
+The rest buttons on character sheets need dnd5e's setting that lets players rest without a request; asking in words works either way.
+
 ## 0.21.0
 
 - **Rests without a human Gamemaster.** Players ask for a short or long rest in words, or press the rest button on their sheet, and the party within 60 feet rests together: hit dice are spent as far as they are of use, dnd5e (and Rest Recovery, where it is on) gives everyone their due, and the clock moves on once. Steeds, defenders and hirelings rest too. The Undo in the action ledger puts the characters back; the clock stays where it is.

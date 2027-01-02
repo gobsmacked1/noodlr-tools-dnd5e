@@ -21,7 +21,9 @@ export { describeMenu, validateChoice, fallbackChoice } from "./src/menu";
 export { callCompanions, carryOut } from "./src/act";
 export { hoursNeeded, restParty, wearyVerb } from "./src/rests";
 export { inWords } from "./src/turn";
-export { watchSummons, calledBy } from "./src/summons";`,
+export { watchSummons, calledBy, catchUp } from "./src/summons";
+export { groundOf, walkToStrike } from "./src/party/battle";
+export { nearestGood, wayTo } from "./src/party/field";`,
     resolveDir: process.cwd(),
     loader: "ts",
   },
@@ -462,6 +464,61 @@ async function probe(NoodlrTurn, PART, NAMES) {
       log.push(`   fighter from 4,26 to ${fighter._source.x / g},${fighter._source.y / g}`);
     }
 
+    // A large creature and a medium one on one side of the wall, their friend on the other.
+    if (PART === "wall") {
+      const friend = await bring("mm", "Knight", 31, 5, 1);
+      const move = CONFIG.Canvas.polygonBackends.move;
+      for (const [what, i, j] of [
+        ["Ogre", 28, 5],
+        ["Goblin Warrior", 29, 7],
+        ["Ogre", 27, 4],
+      ]) {
+        const t = await bring("mm", what, i, j, 1);
+        const gr = NoodlrTurn.groundOf(t);
+        const to = NoodlrTurn.nearestGood(gr.field, gr.stand, (c) => c.i >= 30 && c.j <= 8);
+        const spots = (list) => list.map((c) => `${c.i},${c.j}`).join(" ");
+        log.push(
+          `${what} ${t.width}x${t.height} at ${t._source.x / g},${t._source.y / g}, flies ${gr.motion.fly}; way to the far side: ${to ? spots(NoodlrTurn.wayTo(gr.field, to.cell)) : "none"}`,
+        );
+        const line = (a, b) =>
+          `${a.x / g},${a.y / g}->${b.x / g},${b.y / g} ${move.testCollision(a, b, { type: "move", mode: "any" })}`;
+        const c = gr.centre({ i, j });
+        log.push(
+          `   collisions: ${[
+            [1, 0],
+            [1, 1],
+            [2, 0],
+            [1.02, 1.02],
+          ]
+            .map(([x, y]) => line(c, { x: c.x + x * g, y: c.y + y * g }))
+            .join("; ")}`,
+        );
+        const real = t.move.bind(t);
+        t.move = async (way, opts) => {
+          const r = await real(way, opts);
+          log.push(
+            `   move ${[way]
+              .flat()
+              .map((p) => `${p.x / g},${p.y / g}${p.action ? ` ${p.action}` : ""}`)
+              .join(
+                " ",
+              )} ${JSON.stringify(opts ?? {})} -> ${r}, at ${t._source.x / g},${t._source.y / g}; passed ${(t.movement?.passed?.waypoints ?? []).map((w) => `${w.x / g},${w.y / g}`).join(" ")}`,
+          );
+          return r;
+        };
+        const feet = await NoodlrTurn.walkToStrike(t, friend, {
+          rangeFt: 10,
+          melee: true,
+          speedFt: 1000,
+        });
+        await sleep(1500);
+        log.push(
+          `   walked ${feet} ft to ${t._source.x / g},${t._source.y / g}; constrained ${t.movement?.constrained}, ${t.movement?.state}; passed ${(t.movement?.passed?.waypoints ?? []).map((w) => `${w.x / g},${w.y / g}`).join(" ")}`,
+        );
+        await t.delete();
+      }
+    }
+
     // Rests: denied near a hostile; a short one, a long one, no second long one; all of it undone. And the
     // companions a Paladin and an Artificer set out with. The world's clock is not touched.
     if (PART === "rests") {
@@ -600,6 +657,15 @@ async function probe(NoodlrTurn, PART, NAMES) {
         await artificer.move({ x: 15 * g, y: 12 * g });
         await sleep(4000);
         log.push(`   after their masters walked to 15,8 and 15,12: ${pets()}`);
+        // Behind the wall at 30, which runs from 2 to 9: round it, not up to it.
+        await paladin.move({ x: 31 * g, y: 5 * g, action: "displace" }, { animate: false });
+        await artificer.move({ x: 32 * g, y: 6 * g, action: "displace" }, { animate: false });
+        await sleep(3000);
+        log.push(`   their masters behind the wall: ${pets()}`);
+        for (const t of scene.tokens.filter((x) => x.actor?.flags?.dnd5e?.summon))
+          NoodlrTurn.catchUp(t, /steed/i.test(t.name) ? paladin : artificer);
+        await sleep(9000);
+        log.push(`   and round it: ${pets()}`);
       } finally {
         if (own) time.advance = real;
         else delete time.advance;

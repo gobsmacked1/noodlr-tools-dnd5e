@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { corners } from "../src/party/battle";
 import { fieldFrom, nearestGood, wayTo } from "../src/party/field";
 import { type Cell, type Grid, key } from "../src/party/grid";
 import { heightFor, leapsFrom, motionOf, profile, withHeight } from "../src/party/motion";
@@ -98,4 +99,14 @@ test("rough ground that is none to those at home on it", () => {
   assert.equal(atHome([], { swims: true, climbs: true }), false, "of no particular kind");
   assert.equal(atHome(["web"], { clings: true }), true);
   assert.equal(atHome([], { aloft: true }), true);
+});
+
+test("where a way turns: the ends of its straight legs", () => {
+  const way = (...c: [number, number, number?][]) =>
+    c.map(([x, y, elevation]) => ({ x: x * 100, y: y * 100, elevation: elevation ?? 0 }));
+  assert.deepEqual(corners(way([0, 0], [1, 0], [2, 0])), [2]);
+  assert.deepEqual(corners(way([0, 0], [0, 1], [0, 2], [1, 3], [2, 3])), [2, 3, 4]);
+  assert.deepEqual(corners(way([0, 0], [1, 1], [2, 2], [3, 3])), [3]);
+  assert.deepEqual(corners(way([0, 0, 0], [1, 0, 5], [2, 0, 5])), [1, 2], "it stops rising");
+  assert.deepEqual(corners(way([0, 0])), []);
 });

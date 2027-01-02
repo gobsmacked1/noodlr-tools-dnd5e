@@ -7,7 +7,8 @@ import { log, warn } from "./constants";
 import { SOCKET } from "./dealings";
 import { heldByFight } from "./fight";
 import { gapFt } from "./help";
-import { nearestFree } from "./reach";
+import { walkToStrike } from "./party/battle";
+import { wallBetween } from "./reach";
 
 /** Forces: they strike for their caster, and are no creatures. */
 const FORCE = /^(spiritual weapon|mordenkainen's sword|arcane sword)\b/i;
@@ -168,31 +169,51 @@ export function watchSummons(): void {
     return undefined;
   });
   // Out of a fight a companion keeps up with its master, when there is nobody to move it.
-  Hooks.on("moveToken", (moved: any, movement: any) => {
+  Hooks.on("moveToken", (moved: any) => {
     if (!game.users?.activeGM?.isSelf || heldByFight(moved) || calledBy(moved)) return;
-    const end = movement?.passed?.waypoints?.at?.(-1) ?? moved;
-    void keepUp(moved, { x: Number(end.x ?? moved.x), y: Number(end.y ?? moved.y) });
+    keepUp(moved);
   });
 }
 
-async function keepUp(master: any, at: { x: number; y: number }): Promise<void> {
-  const scene = master.parent;
-  const g = Number(scene?.grid?.size) || 100;
-  for (const t of [...(scene?.tokens ?? [])]) {
-    if (!belongsTo(t, master.actor) || heldByFight(t) || isForceToken(t) || !alive(t)) continue;
-    const dx = t.x - at.x;
-    const dy = t.y - at.y;
-    if (Math.hypot(dx, dy) / g <= 2) continue;
-    const k = g / Math.hypot(dx, dy);
-    const want = t.getSnappedPosition?.({ x: at.x + dx * k, y: at.y + dy * k }) ?? at;
-    // Not onto the square another companion has just taken.
-    const to = nearestFree(t, want) ?? want;
-    await t
-      .move({ x: to.x, y: to.y })
-      .catch((err: any) => log(`${t.name}: could not keep up (${err?.message ?? err})`));
-  }
+function keepUp(master: any): void {
+  for (const t of [...(master.parent?.tokens ?? [])])
+    if (belongsTo(t, master.actor) && !isForceToken(t) && alive(t)) catchUp(t, master);
 }
 
+/** Companions on their way, and whether their master has gone on since. */
+const walking = new Map<string, boolean>();
+/** One after the other, so that two of them do not choose the same square. */
+let queue: Promise<unknown> = Promise.resolve();
+/** A companion stays within this of its master. */
+const HEEL_FT = 10;
+
+/**
+ * Out of a fight, walk after `master`, round walls and through doorways: in a straight line a Steel Defender
+ * stopped at the first corner and stayed there (2027-01-01). One walk at a time; a master who goes on
+ * meanwhile is followed again afterwards.
+ */
+export function catchUp(t: any, master: any): void {
+  if (walking.has(t.id)) return void walking.set(t.id, true);
+  walking.set(t.id, false);
+  void (async () => {
+    for (let again = true, n = 0; again && n < 20; n++) {
+      walking.set(t.id, false);
+      // While the hook of a move runs, the master still stands where it set out from.
+      await new Promise((r) => setTimeout(r, 400));
+      if (!t.parent?.tokens?.has(t.id) || heldByFight(t) || heldByFight(master)) break;
+      if (gapFt(t, master) > HEEL_FT || wallBetween(t, master)) {
+        const walk = queue.then(() =>
+          walkToStrike(t, master, { rangeFt: HEEL_FT, melee: true, speedFt: 1000 }),
+        );
+        queue = walk.catch(() => undefined);
+        await walk;
+      }
+      again = Boolean(walking.get(t.id));
+    }
+  })()
+    .catch((err: any) => log(`${t.name}: could not keep up (${err?.message ?? err})`))
+    .finally(() => walking.delete(t.id));
+}
 /** How far a force moves before it strikes again. */
 const FORCE_FT = 20;
 

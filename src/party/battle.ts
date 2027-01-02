@@ -130,6 +130,31 @@ function tokensBlock(): boolean {
   }
 }
 
+/** Where a way turns, rises differently or changes its manner, and its end: the places in `way` of those points. */
+export function corners(
+  way: { x: number; y: number; elevation?: number; action?: string }[],
+): number[] {
+  const leg = (n: number) => {
+    const [a, b] = [way[n - 1], way[n]];
+    const d = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) || 1;
+    const rise = (b.elevation ?? 0) - (a.elevation ?? 0);
+    return `${(b.x - a.x) / d},${(b.y - a.y) / d},${rise / d},${b.action ?? ""}`;
+  };
+  const out: number[] = [];
+  for (let n = 1; n < way.length; n++)
+    if (n === way.length - 1 || leg(n) !== leg(n + 1)) out.push(n);
+  return out;
+}
+
+/** Two pixels past `b`, coming from `a`. */
+export function beyond(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+): { x: number; y: number } {
+  const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+  return { x: b.x + ((b.x - a.x) / d) * 2, y: b.y + ((b.y - a.y) / d) * 2 };
+}
+
 /** The ground around a creature: where it can walk, and where it may stop. Null off the canvas. */
 export function groundOf(doc: any, horizon = HORIZON): Ground | null {
   const scene = doc?.parent;
@@ -162,19 +187,25 @@ export function groundOf(doc: any, horizon = HORIZON): Ground | null {
         }))
     : [];
   const canOpen = walls.some((x) => x.openable);
+  const start = { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
+  const online = [w, h].some((n) => Math.round(n) === n && n % 2 === 0);
   const grid: Grid = {
     cols: Math.ceil((Number(scene.dimensions?.width) || 0) / g),
     rows: Math.ceil((Number(scene.dimensions?.height) || 0) / g),
     blocked(a, b) {
-      const k = key(a) < key(b) ? `${key(a)}|${key(b)}` : `${key(b)}|${key(a)}`;
+      // The middle of a creature two squares wide lies on the grid's lines, where walls run: a step that
+      // begins or ends on a wall does not cross it, so two of them took a steed to the other side
+      // (2027-01-01). A little further at both ends, then, and each way for itself.
+      const k = online || key(a) < key(b) ? `${key(a)}|${key(b)}` : `${key(b)}|${key(a)}`;
       let v = known.get(k);
+      const from = online && key(a) !== key(start) ? beyond(centre(b), centre(a)) : centre(a);
+      const to = online ? beyond(centre(a), centre(b)) : centre(b);
       if (v === undefined) {
-        v = Boolean(move?.testCollision?.(centre(a), centre(b), { type: "move", mode: "any" }));
-        known.set(k, v);
-      }
-      // Straight through a doorway only: nobody rounds a door post.
+        v = Boolean(move?.testCollision?.(from, to, { type: "move", mode: "any" }));
+        if (!online || key(a) !== key(start)) known.set(k, v);
+      } // Straight through a doorway only: nobody rounds a door post.
       if (v && canOpen && (a.i === b.i || a.j === b.j)) {
-        const door = doorBetween(centre(a), centre(b), walls);
+        const door = doorBetween(centre(a), to, walls);
         if (door) {
           doors.set(stepKey(a, b), door.wall);
           return false;
@@ -216,7 +247,6 @@ export function groundOf(doc: any, horizon = HORIZON): Ground | null {
           return true;
     return false;
   };
-  const start = { i: Math.round(doc._source.x / g), j: Math.round(doc._source.y / g) };
   // The margin around the map is not ground: nobody walks out into it. A creature that stands there
   // already may cross it, but only stops on the map.
   const r = scene.dimensions?.sceneRect;
@@ -227,6 +257,25 @@ export function groundOf(doc: any, horizon = HORIZON): Ground | null {
       (c.i + w) * g <= r.x + r.width + 1 &&
       (c.j + h) * g <= r.y + r.height + 1);
   const outside = !onMap(start);
+  // Whether a wall runs through the space it would take up: between any two of its squares side by side.
+  const split = new Map<string, boolean>();
+  const astride = (c: Cell): boolean => {
+    if (w < 2 && h < 2) return false;
+    let v = split.get(key(c));
+    if (v !== undefined) return v;
+    const mid = (x: number, y: number) => ({ x: (c.i + x + 0.5) * g, y: (c.j + y + 0.5) * g });
+    const wall = (p: { x: number; y: number }, q: { x: number; y: number }) =>
+      Boolean(move?.testCollision?.(p, q, { type: "move", mode: "any" }));
+    v = false;
+    for (let x = 0; x < w && !v; x++)
+      for (let y = 0; y < h && !v; y++)
+        v =
+          (x + 1 < w && wall(mid(x, y), mid(x + 1, y))) ||
+          (y + 1 < h && wall(mid(x, y), mid(x, y + 1)));
+    split.set(key(c), v);
+    return v;
+  };
+  const squeezed = astride(start);
   const land = terrainOf(doc, centre);
   // Another creature's space is difficult ground to whoever squeezes through it (dnd5e's own answer).
   const crowded = (c: Cell): boolean =>
@@ -275,8 +324,8 @@ export function groundOf(doc: any, horizon = HORIZON): Ground | null {
           { i: c.i, j: c.j + 1 },
           { i: c.i, j: c.j - 1 },
         ].some((n) => grid.blocked(c, n))),
-    // Nobody ends a walk where it hurts.
-    stand: (c) => onMap(c) && !on(others, c) && !land.danger(c),
+    // Nobody ends a walk where it hurts, nor astride a wall, unless it is squeezed in already.
+    stand: (c) => onMap(c) && !on(others, c) && !land.danger(c) && (squeezed || !astride(c)),
     field: fieldFrom(
       grid,
       start,
@@ -393,7 +442,23 @@ async function walk(gr: Ground, path: Cell[], to?: number): Promise<number> {
     return path.findIndex((p) => key(p) === key(c));
   };
   const onSquare = () => doc._source.x % g === 0 && doc._source.y % g === 0;
-  await go(points);
+  // Foundry drops the corners of a way that touches a map region (every fighter has one here: Gambit's
+  // opportunity attacks) and goes straight: into a wall, or through a foe or a fire the plan went round. Leg
+  // by leg, then: a straight one has no corners to lose.
+  const ends = corners([{ x: path[0].i * g, y: path[0].j * g, elevation: z0 }, ...points]);
+  const drawn = doc.object?.createTerrainMovementPath?.([
+    { x: doc._source.x, y: doc._source.y, elevation: z0 },
+    ...points,
+  ]);
+  const keeps = (n: number) =>
+    drawn?.some?.((p: any) => p.x === points[n - 1].x && p.y === points[n - 1].y);
+  if (ends.length < 2 || !drawn || ends.every(keeps)) await go(points);
+  else
+    for (let k = 0, from = 0; k < ends.length; from = ends[k++]) {
+      await go(points.slice(from, ends[k]));
+      const p = points[ends[k] - 1];
+      if (doc._source.x !== p.x || doc._source.y !== p.y || (upright && fallen())) break;
+    }
   if (upright && fallen()) return Math.max(0, here()) * gr.ft;
   // Foundry redraws a way that crosses map regions before it checks it against walls (every fighter has
   // one here: Gambit's opportunity attacks), and can bend it into a corner the plan went round: a goblin
