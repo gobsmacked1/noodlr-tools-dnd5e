@@ -537,7 +537,8 @@ async function settle(
   const text = `A ${kind} rest: ${long} ${h === 1 ? "goes" : "go"} by. ${[...told, ...left].join("; ")}.`;
   log(`${text} ${more} others on the scene rested`);
   return {
-    summary: `${text} Everyone else on the scene (${more}) rested too.`,
+    // Without a number: this reaches the players, and some of those who slept are hidden from them.
+    summary: text,
     playerSummary: text,
     undo,
   };
