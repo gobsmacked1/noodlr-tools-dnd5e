@@ -36,8 +36,14 @@ test("a called creature is known by the item that called it, while it stands", (
   });
   const up = token("Actor.a1.Item.i1", 9);
   const scene = { tokens: [token("Actor.a1.Item.i1", 0), up, { actor: null }] };
-  assert.equal(calledWith(scene, "Actor.a1.Item.i1"), up);
-  assert.equal(calledWith(scene, "Actor.a1.Item.i2"), null);
+  assert.equal(calledWith(scene, { uuid: "Actor.a1.Item.i1" }), up);
+  assert.equal(calledWith(scene, { uuid: "Actor.a1.Item.i2" }), null);
+  // The same spell, given by a feature as well.
+  (globalThis as any).fromUuidSync = () => ({ name: "Find Steed" });
+  const twin = { uuid: "Actor.a1.Item.i2", name: "Find Steed", actor: { uuid: "Actor.a1" } };
+  assert.equal(calledWith(scene, twin), up);
+  assert.equal(calledWith(scene, { ...twin, name: "Steel Defender" }), null);
+  assert.equal(calledWith(scene, { ...twin, actor: { uuid: "Actor.b" } }), null);
   assert.equal(belongsTo(up, { uuid: "Actor.a1" }), true);
   assert.equal(belongsTo(up, { uuid: "Actor.a" }), false);
   assert.equal(belongsTo({ actor: null }, { uuid: "Actor.a1" }), false);

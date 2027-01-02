@@ -3,7 +3,8 @@
 // on its player's, by the same rules (2024): it stands up before it fights, spends one turn's movement
 // before, between and after its attacks, hides only where nobody sees it.
 
-import { aimArea, totalCover, walkForArea, type Aimed, type Snapshot } from "./snapshot";
+import { heldByFight } from "./fight";
+import { aimArea, snapshot, totalCover, walkForArea, type Aimed, type Snapshot } from "./snapshot";
 import { MODULE_ID, log, warn } from "./constants";
 import { helpAgainst } from "./effects";
 import { gapFt } from "./help";
@@ -431,7 +432,7 @@ async function useOnce(u: Use, t: Turn, paid: boolean): Promise<boolean> {
 
   // The Spiritual Weapon goes to the foe it is to strike, if that is near enough to where it is.
   if (o.force && targets[0]) {
-    const force = calledWith(snap.token.parent, String(activity.item?.uuid));
+    const force = calledWith(snap.token.parent, activity.item);
     const spot = force ? landingSpot(force, targets[0], 25, []) : null;
     if (!force || !(await bringForce(force, targets[0], spot))) {
       log(`${snap.npc.name}: ${o.label} is too far from ${targets[0].name}; holds it`);
@@ -551,13 +552,12 @@ async function call(u: Use, t: Turn): Promise<boolean> {
       ),
       new Promise((r) => setTimeout(() => r("late"), USE_LIMIT_MS)),
     ]);
-    for (let n = 0; n < 15 && !calledWith(snap.token.parent, String(activity.item?.uuid)); n++)
-      await sleep(200);
+    for (let n = 0; n < 15 && !calledWith(snap.token.parent, activity.item); n++) await sleep(200);
   } finally {
     if (own) TP.place = before;
     else delete TP.place;
   }
-  const there = calledWith(snap.token.parent, String(activity.item?.uuid));
+  const there = calledWith(snap.token.parent, activity.item);
   if (!done || !there) {
     warn(`${snap.npc.name}: ${o.label} brought nothing`);
     (t.refused ??= new Set()).add(o.label);
@@ -586,6 +586,39 @@ async function call(u: Use, t: Turn): Promise<boolean> {
       );
   }
   return true;
+}
+
+/** A companion that stays: nothing held by concentration, nothing gone within the day. */
+const stays = (o: { snap: any; activity: any }): boolean => {
+  const units = String(o.activity?.duration?.units ?? "");
+  return (
+    Boolean(o.snap.calls && !o.snap.calls.force && !o.snap.concentration) &&
+    !["turn", "round", "minute", "hour"].includes(units)
+  );
+};
+
+/**
+ * Out of a fight, a character calls the companions it would not set out without (Find Steed, a Steel
+ * Defender), each once, without a spell slot where a feature gives it. Returns their names. On its owner's
+ * client; people call their own.
+ */
+export async function callCompanions(tokenId: string): Promise<string[]> {
+  const token = canvas.scene?.tokens?.get(tokenId);
+  if (!token?.isOwner || heldByFight(token)) return [];
+  const snap = snapshot({ token, actor: token.actor }, () => false, { yields: false });
+  if (!snap) return [];
+  const best = new Map<string, string>();
+  for (const [key, o] of snap.options) {
+    if (!stays(o)) continue;
+    const name = String(o.activity.item?.name);
+    if (!best.has(name) || !o.snap.slot) best.set(name, key);
+  }
+  const came: string[] = [];
+  for (const [name, use] of best) {
+    const t: Turn = { snap, signal: AbortSignal.timeout(60_000), left: 0 };
+    if ((await call({ use }, t)) && !t.refused?.size) came.push(name);
+  }
+  return came;
 }
 
 /**

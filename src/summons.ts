@@ -7,6 +7,7 @@ import { log, warn } from "./constants";
 import { SOCKET } from "./dealings";
 import { heldByFight } from "./fight";
 import { gapFt } from "./help";
+import { nearestFree } from "./reach";
 
 /** Forces: they strike for their caster, and are no creatures. */
 const FORCE = /^(spiritual weapon|mordenkainen's sword|arcane sword)\b/i;
@@ -48,9 +49,23 @@ export const calledBy = (token: any): string =>
 
 const alive = (t: any): boolean => Number(t?.actor?.system?.attributes?.hp?.value ?? 1) > 0;
 
-/** The standing creature (or force) this item has called already, or null. */
-export const calledWith = (scene: any, itemUuid: string): any | null =>
-  [...(scene?.tokens ?? [])].find((t: any) => calledBy(t) === itemUuid && alive(t)) ?? null;
+/**
+ * The standing creature (or force) this item has called already, or null. The same spell may be on a sheet
+ * twice (prepared, and given by a feature): a Paladin called two steeds (2027-01-01).
+ */
+export const calledWith = (scene: any, item: any): any | null => {
+  const uuid = String(item?.uuid ?? "");
+  const owner = String(item?.actor?.uuid ?? item?.parent?.uuid ?? "");
+  const same = (origin: string): boolean =>
+    origin === uuid ||
+    (Boolean(owner) &&
+      origin.startsWith(`${owner}.`) &&
+      (globalThis as any).fromUuidSync?.(origin, { strict: false })?.name === item.name);
+  return (
+    [...(scene?.tokens ?? [])].find((t: any) => calledBy(t) && alive(t) && same(calledBy(t))) ??
+    null
+  );
+};
 
 export const isForceToken = (token: any): boolean => {
   const origin = calledBy(token);
@@ -169,7 +184,9 @@ async function keepUp(master: any, at: { x: number; y: number }): Promise<void> 
     const dy = t.y - at.y;
     if (Math.hypot(dx, dy) / g <= 2) continue;
     const k = g / Math.hypot(dx, dy);
-    const to = t.getSnappedPosition?.({ x: at.x + dx * k, y: at.y + dy * k }) ?? at;
+    const want = t.getSnappedPosition?.({ x: at.x + dx * k, y: at.y + dy * k }) ?? at;
+    // Not onto the square another companion has just taken.
+    const to = nearestFree(t, want) ?? want;
     await t
       .move({ x: to.x, y: to.y })
       .catch((err: any) => log(`${t.name}: could not keep up (${err?.message ?? err})`));

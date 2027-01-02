@@ -18,7 +18,8 @@ const result = await build({
   stdin: {
     contents: `export { snapshot, roleOf } from "./src/snapshot";
 export { describeMenu, validateChoice, fallbackChoice } from "./src/menu";
-export { carryOut } from "./src/act";
+export { callCompanions, carryOut } from "./src/act";
+export { restParty } from "./src/rests";
 export { inWords } from "./src/turn";
 export { watchSummons, calledBy } from "./src/summons";`,
     resolveDir: process.cwd(),
@@ -58,7 +59,7 @@ async function probe(NoodlrTurn, PART, NAMES) {
   for (const k of ["log", "warn"]) {
     const orig = console[k];
     console[k] = (...a) => {
-      if (String(a[0]).startsWith("Noodlr | tools")) said.push(a.slice(1).join(" ").slice(0, 260));
+      if (String(a[0]).startsWith("Noodlr | tools")) said.push(a.slice(1).join(" ").slice(0, 420));
       orig(...a);
     };
   }
@@ -459,6 +460,113 @@ async function probe(NoodlrTurn, PART, NAMES) {
       await NoodlrTurn.carryOut(c, s, new AbortController().signal);
       await sleep(800);
       log.push(`   fighter from 4,26 to ${fighter._source.x / g},${fighter._source.y / g}`);
+    }
+
+    // Rests: denied near a hostile; a short one, a long one, no second long one; all of it undone. And the
+    // companions a Paladin and an Artificer set out with. The world's clock is not touched.
+    if (PART === "rests") {
+      const copy = (n, i, j) => bring("", n, i, j, 1, game.actors.getName(n).toObject());
+      const wizard = await copy("PT Wizard", 5, 5);
+      const monk = await copy("PT Monk", 7, 5);
+      const paladin = await copy("PT Paladin", 5, 8);
+      const artificer = await copy("PT Artificer", 8, 8);
+      const party = [wizard, monk, paladin, artificer];
+      const ogre = await bring("mm", "Ogre", 15, 6, -1);
+      const time = game.time;
+      let clock = 0;
+      const own = Object.prototype.hasOwnProperty.call(time, "advance");
+      const real = time.advance;
+      time.advance = async (s) => void (clock += s);
+      const old = new Set(game.actors.map((a) => a.id));
+      try {
+        for (const t of party) {
+          const a = t.actor;
+          const spells = Object.fromEntries(
+            Object.entries(a.system.spells ?? {})
+              .filter(([, v]) => v.max > 0)
+              .map(([k]) => [`system.spells.${k}.value`, 0]),
+          );
+          await a.update({ "system.attributes.hp.value": 5, ...spells });
+        }
+        const look = () =>
+          party
+            .map((t) => {
+              const { hp, hd } = t.actor.system.attributes;
+              const slots = Object.values(t.actor.system.spells ?? {}).filter((v) => v.max > 0);
+              return `${t.name} hp ${hp.value}/${hp.max} dice ${hd?.value}/${hd?.max} slots ${slots.map((v) => `${v.value}/${v.max}`).join(" ") || "-"}`;
+            })
+            .join("; ");
+        const start = look();
+        log.push(`before: ${start}`);
+        const ops = [];
+        const ask = async (kind, what) => {
+          const t0 = Date.now();
+          try {
+            const r = await NoodlrTurn.restParty(wizard, kind);
+            ops.push(...r.undo);
+            log.push(`${what}: ${r.summary} (${Date.now() - t0} ms, ${r.undo.length} undo steps)`);
+          } catch (e) {
+            log.push(`${what}: REFUSED ${e.message}`);
+          }
+          log.push(`   ${look()}; clock +${clock / 3600} h`);
+        };
+        await ask("short", "an ogre 50 ft away");
+        await ogre.delete();
+        await sleep(500);
+        await ask("short", "short rest");
+        await ask("short", "the same again at once");
+        const classes = () =>
+          paladin.actor.items
+            .filter((i) => i.type === "class")
+            .map((i) => `${i.name} ${i.system.levels}: ${JSON.stringify(i._source.system.hd)}`)
+            .join("; ");
+        log.push(`   Paladin's classes ${classes()}`);
+        const heard = Hooks.on("dnd5e.preRestCompleted", (a, r) => {
+          if (a === paladin.actor)
+            log.push(
+              `   dnd5e gives the Paladin ${JSON.stringify(r.updateItems.filter((u) => a.items.get(u._id)?.type === "class"))} dice ${JSON.stringify(r.deltas)}`,
+            );
+        });
+        await ask("long", "long rest");
+        Hooks.off("dnd5e.preRestCompleted", heard);
+        log.push(`   Paladin's classes ${classes()}`);
+        const now = Date.now;
+        Date.now = () => now() + 200_000;
+        try {
+          await ask("long", "another long rest");
+        } finally {
+          Date.now = now;
+        }
+        for (const op of [...ops].reverse()) {
+          const parent = await fromUuid(op.uuid ?? op.parentUuid);
+          if (op.op === "update") await parent.update(op.data);
+          else await parent.createEmbeddedDocuments(op.documentName, [op.data], { keepId: true });
+        }
+        log.push(`undone: ${look() === start ? "as before" : `DIFFERENT: ${look()}`}`);
+        await paladin.actor.update({ "system.spells.spell2.value": 2 });
+        for (const t of [paladin, artificer, wizard]) {
+          const came = await NoodlrTurn.callCompanions(t.id);
+          log.push(
+            `${t.name} sets out with ${came.join(", ") || "nobody"}; again: ${(await NoodlrTurn.callCompanions(t.id)).join(", ") || "nobody"}`,
+          );
+        }
+        log.push(`   L2 slots of the Paladin ${paladin.actor.system.spells.spell2?.value}`);
+        const pets = () =>
+          scene.tokens
+            .filter((t) => t.actor?.flags?.dnd5e?.summon)
+            .map((t) => `${t.name} at ${t._source.x / g},${t._source.y / g}`)
+            .join("; ");
+        log.push(`   ${pets()}`);
+        await paladin.move({ x: 15 * g, y: 8 * g });
+        await artificer.move({ x: 15 * g, y: 12 * g });
+        await sleep(4000);
+        log.push(`   after their masters walked to 15,8 and 15,12: ${pets()}`);
+      } finally {
+        if (own) time.advance = real;
+        else delete time.advance;
+        for (const a of game.actors.filter((a) => !old.has(a.id) && a.flags?.dnd5e?.isAutoImported))
+          await a.delete().catch(() => undefined);
+      }
     }
 
     // Flanking: round a foe to the far side of a friend; not past another foe who would strike; goblins too.

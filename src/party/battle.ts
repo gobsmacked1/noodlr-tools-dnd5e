@@ -373,10 +373,19 @@ async function walk(gr: Ground, path: Cell[], to?: number): Promise<number> {
     const c = cells[n] ?? path.at(-1)!;
     return { x: c.i * g, y: c.j * g, elevation, ...how(c, n) };
   });
+  const fallen = () =>
+    !doc.parent?.tokens?.has?.(doc.id) || Number(doc.actor?.system?.attributes?.hp?.value) <= 0;
+  const upright = !fallen();
   // The way was planned around everyone who bars it; dnd5e's own test would also stop at the fallen.
   const go = (way: { x: number; y: number }[], extra: object = {}) =>
     Promise.race([
-      doc.move(way, { constrainOptions: { ignoreTokens: true }, ...extra }),
+      // Struck down on its way (an opportunity attack), it lies where it fell: Foundry trips over the walk
+      // that was never finished (a Pixie, 2027-01-01).
+      Promise.resolve(doc.move(way, { constrainOptions: { ignoreTokens: true }, ...extra })).catch(
+        (err) => {
+          if (!fallen()) throw err;
+        },
+      ),
       new Promise((r) => setTimeout(r, 12_000)),
     ]);
   const here = () => {
@@ -385,6 +394,7 @@ async function walk(gr: Ground, path: Cell[], to?: number): Promise<number> {
   };
   const onSquare = () => doc._source.x % g === 0 && doc._source.y % g === 0;
   await go(points);
+  if (upright && fallen()) return Math.max(0, here()) * gr.ft;
   // Foundry redraws a way that crosses map regions before it checks it against walls (every fighter has
   // one here: Gambit's opportunity attacks), and can bend it into a corner the plan went round: a goblin
   // on its way behind a wall stopped in front of it (2026-12-30). Then on, square by square. A walk

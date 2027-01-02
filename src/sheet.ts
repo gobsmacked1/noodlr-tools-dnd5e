@@ -508,7 +508,7 @@ export function readSheet(
       }
       // A Spiritual Weapon already there strikes again for nothing but the bonus action.
       const scene = (globalThis as any).canvas?.scene;
-      const there = calledWith(scene, String(item.uuid));
+      const there = calledWith(scene, item);
       const strikesOn = Boolean(there) && isForce(item) && a.type === "attack";
       if (!strikesOn && (!hasResources(a, cast) || isFollowUpStep(a))) continue;
       const calling = callingOf(item, a);

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.21.0
+
+- **Rests without a human Gamemaster.** Players ask for a short or long rest in words, or press the rest button on their sheet, and the party within 60 feet rests together: hit dice are spent as far as they are of use, dnd5e (and Rest Recovery, where it is on) gives everyone their due, and the clock moves on once. Steeds, defenders and hirelings rest too. The Undo in the action ledger puts the characters back; the clock stays where it is.
+- **No rest in hostile territory:** not during a fight, with a hostile within 60 feet of the party's middle, on dangerous ground, or while someone is dying, burning or suffocating. A long rest is possible 16 hours after the last one. With a human Gamemaster at the table nothing changes: they decide.
+- **A spell known twice calls one creature.** A Paladin with Find Steed prepared and from a feature could have two steeds at once.
+- Companions no longer end up on the same square when they follow.
+- A creature struck down as it moves stops there without an error.
+
 ## 0.20.0
 
 - **Flanking.** With Midi QoL's flanking rule on, creatures, and characters the module plays, step round a foe to the square across from a friend before they strike, for the advantage. Only when their movement allows it and the way there provokes no opportunity attack. Those who mean to slip away after the blow save their movement instead, and fighters with long weapons keep their distance. The turn menu says which foes can be flanked.

@@ -39,6 +39,8 @@ import { registerSettings } from "./settings";
 import { registerSocial } from "./social";
 import { PC_SYSTEM } from "./prompt";
 import { markSurprised } from "./surprise";
+import { restButtonVerb, restVerb, watchRestButtons, watchRests } from "./rests";
+import { callCompanions } from "./act";
 import { watchSummons } from "./summons";
 import { watchLeftovers } from "./tidy";
 import { playTurn, readTurn, takeTurn } from "./turn";
@@ -68,6 +70,8 @@ async function clearFightFlags(combat: any): Promise<void> {
   }
 }
 
+watchRestButtons();
+
 Hooks.once("init", () => {
   registerSettings();
 });
@@ -91,8 +95,10 @@ Hooks.once("ready", () => {
   if (!registerOutcomes(api))
     log("noodlr 0.18.0 or later lets NPCs flee, surrender or show mercy (ledgered, with Undo)");
   if (api.verbs?.register) {
-    registerSocial(api, [helpVerb, searchVerb, pickLockVerb, forceDoorVerb]);
-    for (const v of [dealingVerb, hirelingEndVerb, hirelingRenewVerb]) api.verbs.register(v);
+    registerSocial(api, [helpVerb, searchVerb, pickLockVerb, forceDoorVerb, restVerb]);
+    for (const v of [dealingVerb, hirelingEndVerb, hirelingRenewVerb, restButtonVerb])
+      api.verbs.register(v);
+    watchRests();
     watchDealings();
     watchHirelings();
   }
@@ -148,6 +154,8 @@ Hooks.once("ready", () => {
         skipDoor,
         /** A walk in a fight, around walls and enemies: toward a creature until in reach, or away. */
         battleWalk,
+        /** Before setting out: a character calls the companions that stay (a steed, a Steel Defender). */
+        callCompanions,
         reset: resetParty,
         roles: (tokenIds: string[]) => partyRoles(memberFacts(tokenIds)),
       },
