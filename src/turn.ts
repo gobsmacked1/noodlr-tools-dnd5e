@@ -2,6 +2,7 @@
 // cannot answer), carry out (act.ts). Midi and dnd5e roll and resolve everything; this module only picks
 // what to try. The playtest's emulated characters take theirs the same way (readTurn, playTurn).
 
+import { callerName } from "./summons";
 import { carryOut, endOwnDodge, foesOf, takeDodge } from "./act";
 import { partyStoodDown } from "./aggression";
 import { maybeBanter } from "./banter";
@@ -147,6 +148,9 @@ export async function takeTurn(
       (rage ? `\nYou are enraged at ${rage}: go for ${rage} above all else.` : "") +
       (flags.hireling
         ? `\nYou are ${game.actors?.get(flags.hireling.employerActor)?.name ?? "your employer"}'s hireling: fight for the party and protect your employer.`
+        : "") +
+      (callerName(combatant.token)
+        ? `\nYou were called by ${callerName(combatant.token)} and fight at their side: protect them, and go for the foe they are fighting.`
         : "") +
       (combatant.actor?.effects?.some?.((e: any) => e.getFlag?.(MODULE_ID, "rage"))
         ? "\nYou are in a rage: you hit harder in melee and shrug off blows."

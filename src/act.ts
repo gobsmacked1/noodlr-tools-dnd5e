@@ -22,6 +22,7 @@ import {
 import { nearestFree, stands, wallBetween } from "./reach";
 import { HIDE_DC } from "./rules";
 import { typeOf } from "./sheet";
+import { bringForce, calledWith, callingOf, readyToCall } from "./summons";
 
 /** Per-use Midi options so an attack runs to the end with nobody at the keyboard. */
 const HANDS_FREE = {
@@ -335,6 +336,7 @@ async function useOnce(u: Use, t: Turn, paid: boolean): Promise<boolean> {
   if (!option) return false;
   const { snap: o, activity } = option;
   if (o.teleportFt) return blink(u, t);
+  if (o.calls) return call(u, t);
   let targets: any[] = (u.targets ?? []).map((n) => snap.creatures.get(n)).filter(Boolean);
   let aimed: Aimed | null = null;
 
@@ -397,6 +399,16 @@ async function useOnce(u: Use, t: Turn, paid: boolean): Promise<boolean> {
     targets = near;
   }
 
+  // The Spiritual Weapon goes to the foe it is to strike, if that is near enough to where it is.
+  if (o.force && targets[0]) {
+    const force = calledWith(snap.token.parent, String(activity.item?.uuid));
+    const spot = force ? landingSpot(force, targets[0], 25, []) : null;
+    if (!force || !(await bringForce(force, targets[0], spot))) {
+      log(`${snap.npc.name}: ${o.label} is too far from ${targets[0].name}; holds it`);
+      return false;
+    }
+  }
+
   // Midi ends a use it will not allow (total cover, an unseen target, out of range) with no workflow
   // and only a notification on this screen; or never finishes one: never let one use hold the turn.
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -411,6 +423,8 @@ async function useOnce(u: Use, t: Turn, paid: boolean): Promise<boolean> {
         // A stat block's spell is paid for by the feature that casts it.
         ...(option.cast ? { cause: { activity: option.cast.relativeUUID, resources: true } } : {}),
         ...(paid ? { consume: false } : {}),
+        // The blow of a Spiritual Weapon is part of the spell its caster is holding, not a new one.
+        ...(o.force ? { concentration: { begin: false } } : {}),
         ...(aimed ? { create: { measuredTemplate: true } } : {}),
         midiOptions: {
           // Whom an area catches is Midi's to say, by its own rules on walls.
@@ -449,6 +463,97 @@ async function useOnce(u: Use, t: Turn, paid: boolean): Promise<boolean> {
   if (o.weapon && o.melee) {
     const [struck] = [...((done as any).hitTargets ?? [])].map((x: any) => x?.document ?? x);
     if (struck) t.hit = struck;
+  }
+  return true;
+}
+
+/**
+ * Call a creature, or a force, into the fight: dnd5e makes it, and its question ("where?") is answered here,
+ * beside the foe named or else beside the caster. A force strikes at once.
+ */
+async function call(u: Use, t: Turn): Promise<boolean> {
+  const { snap } = t;
+  const { snap: o, activity, cast } = snap.options.get(u.use)!;
+  const foe = snap.creatures.get(u.targets?.[0] ?? "") ?? null;
+  const TP = (globalThis as any).dnd5e?.canvas?.TokenPlacement;
+  const calling = callingOf(activity.item, activity);
+  if (!TP?.place || !calling) return false;
+  // Without a foe named it stands beside its caller, not as far from the fight as it can.
+  const spot = landingSpot(snap.token, foe, Math.max(5, o.calls!.rangeFt), []);
+  if (!spot) {
+    log(`${snap.npc.name}: ${o.label}: no room for it; keeps it`);
+    return false;
+  }
+  if (!(await readyToCall(activity, calling.uuid))) {
+    warn(
+      `${snap.npc.name}: ${o.label}: no Gamemaster is there to bring ${calling.name} into the world`,
+    );
+    (t.refused ??= new Set()).add(o.label);
+    return false;
+  }
+  const g = Number(snap.token.parent?.grid?.size) || 100;
+  const own = Object.prototype.hasOwnProperty.call(TP, "place");
+  const before = TP.place;
+  // Several come side by side: the first where it is meant to, the rest in a row from there.
+  TP.place = async (config: any) =>
+    [...(config.tokens ?? [])].map((prototypeToken: any, n: number) => ({
+      x: spot.x + n * g,
+      y: spot.y,
+      elevation: Number(snap.token._source?.elevation) || 0,
+      level: snap.token._source?.level,
+      rotation: 0,
+      prototypeToken,
+      index: { total: n, unique: n },
+    }));
+  let done: any;
+  try {
+    done = await Promise.race([
+      (globalThis as any).MidiQOL.completeActivityUse(
+        activity,
+        {
+          ...(cast ? { cause: { activity: cast.relativeUUID, resources: true } } : {}),
+          create: { summons: true },
+          summons: { profile: calling.profile },
+          midiOptions: { targetUuids: [], ignoreUserTargets: true, workflowOptions: HANDS_FREE },
+        },
+        { configure: false },
+        {},
+      ),
+      new Promise((r) => setTimeout(() => r("late"), USE_LIMIT_MS)),
+    ]);
+    for (let n = 0; n < 15 && !calledWith(snap.token.parent, String(activity.item?.uuid)); n++)
+      await sleep(200);
+  } finally {
+    if (own) TP.place = before;
+    else delete TP.place;
+  }
+  const there = calledWith(snap.token.parent, String(activity.item?.uuid));
+  if (!done || !there) {
+    warn(`${snap.npc.name}: ${o.label} brought nothing`);
+    (t.refused ??= new Set()).add(o.label);
+    return Boolean(done);
+  }
+  t.spent = true;
+  log(`${snap.npc.name}: ${o.label}: ${there.name} appears${foe ? ` beside ${foe.name}` : ""}`);
+  if (o.calls!.force && foe) {
+    const blow = [...(activity.item?.system?.activities ?? [])].find(
+      (a: any) => a.type === "attack",
+    );
+    if (blow)
+      await (globalThis as any).MidiQOL.completeActivityUse(
+        blow,
+        {
+          consume: false,
+          concentration: { begin: false },
+          midiOptions: {
+            targetUuids: [foe.uuid],
+            ignoreUserTargets: true,
+            workflowOptions: HANDS_FREE,
+          },
+        },
+        { configure: false },
+        {},
+      );
   }
   return true;
 }

@@ -57,6 +57,10 @@ export interface ActivitySnap {
   only?: string[];
   /** It takes the one who uses it up to this far in an instant: beside a creature, or away from its foes. */
   teleportFt?: number;
+  /** It calls a creature into the fight, or a force that strikes for its caster. */
+  calls?: { name: string; rangeFt: number; force: boolean };
+  /** A force that is there already strikes: it is brought up to the target first. */
+  force?: boolean;
   /** It brings back the dead (Revivify), and does nothing for the living. */
   raises?: boolean;
   /** A mark or curse on an enemy (Hunter's Mark, Hex): laid before the attacks it helps. */
@@ -362,7 +366,11 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
       if (first && first.key !== a.key) return checkUse({ ...u, use: first.key }, timing, within);
     }
     if (a.timing !== timing)
-      throw new Error(`${a.label} is not a${timing === "bonus" ? " bonus" : "n"} action`);
+      throw new Error(
+        timing === "bonus"
+          ? `${a.label} is not a bonus action but an action: it can only take the place of the action you chose`
+          : `${a.label} is not an action but a bonus action`,
+      );
     if (a.area) {
       if (!areaOpen(a, npc, budget)) throw new Error(`${a.label} would catch nobody`);
       return { use: a.key };
@@ -373,6 +381,19 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
       const c = named(to);
       if (c.distanceFt > a.teleportFt + 5)
         throw new Error(`${c.name} is too far away for ${a.label} (${a.teleportFt} ft)`);
+      return { use: a.key, targets: [c.name] };
+    }
+    if (a.calls) {
+      const at = [u.targets].flat().filter(Boolean)[0];
+      if (!at || [SELF, "self", "me"].includes(str(at, 80).toLowerCase())) {
+        if (a.calls.force) throw new Error(`${a.label} needs a foe to strike`);
+        return { use: a.key };
+      }
+      const c = named(at);
+      if (c.side !== "enemy" || !standing(c))
+        throw new Error(`${a.label} is brought up beside a standing foe, or beside you`);
+      if (c.distanceFt > a.calls.rangeFt + 5)
+        throw new Error(`${c.name} is too far away for ${a.label} (${a.calls.rangeFt} ft)`);
       return { use: a.key, targets: [c.name] };
     }
     if (!a.targeted || a.afterHit) return { use: a.key };
@@ -578,7 +599,7 @@ export function describeMenu(npc: NpcSnap): string {
       .filter(Boolean)
       .join(", ");
     lines.push(
-      `- ${c.name} — ${c.side}${looks ? ` (${looks})` : ""}, ${c.distanceFt} ft, ${c.dead ? "dead" : c.state}${c.conditions.length ? `, ${c.conditions.join(", ")}` : ""}${c.totalCover ? " (behind total cover)" : c.walkable === false ? " (beyond a wall or window: no way to walk up to it)" : ""}`,
+      `- ${c.name} — ${c.side}${looks ? ` (${looks})` : ""}, ${c.distanceFt} ft, ${c.dead ? "dead" : c.state}${c.conditions.length ? `, ${c.conditions.join(", ")}` : ""}${c.totalCover ? " (behind total cover)" : c.walkable === false ? ((c.aboveFt ?? 0) > 5 ? " (in the air, out of reach of a blow from below)" : " (beyond a wall or window: no way to walk up to it)") : ""}`,
     );
   }
   if (!npc.creatures.length) lines.push("- none");
@@ -612,6 +633,10 @@ export function describeMenu(npc: NpcSnap): string {
         : "",
     ].filter(Boolean);
     const head = `- ${a.key}: ${a.label}${traits.length ? ` (${traits.join("; ")})` : ""}${range}${tgt}${a.note ? ` — ${a.note}` : ""}`;
+    if (a.calls)
+      return a.calls.force
+        ? `${head} — appears beside a foe within ${a.calls.rangeFt} ft (targets: that foe) and strikes at once; then again each turn, as a bonus action`
+        : `${head} — calls ${a.calls.name} to fight for you, beside a foe within ${a.calls.rangeFt} ft (targets: that foe) or, without one, beside you; its turn comes right after yours`;
     if (a.teleportFt)
       return `${head} — teleports you up to ${a.teleportFt} ft, to where you can see; nobody strikes at you as you go. Targets: a creature, to appear beside it before your action; or nobody, to get away from your foes after it`;
     if (a.area) {

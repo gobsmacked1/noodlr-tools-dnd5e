@@ -3,6 +3,7 @@
 // (roles.ts). dnd5e's data paths live here and in snapshot.ts; everything is read, nothing is changed.
 // It serves creatures and the playtest's characters alike.
 
+import { calledWith, callingOf, isForce } from "./summons";
 import { shapeOf, type Shape } from "./area";
 import type { ActivitySnap, CommonAction, Timing } from "./menu";
 import { sheetText, type ProseNames } from "./prose";
@@ -505,7 +506,43 @@ export function readSheet(
           hinders = true;
         else if (harm) harms = true;
       }
-      if (!hasResources(a, cast) || isFollowUpStep(a)) continue;
+      // A Spiritual Weapon already there strikes again for nothing but the bonus action.
+      const scene = (globalThis as any).canvas?.scene;
+      const there = calledWith(scene, String(item.uuid));
+      const strikesOn = Boolean(there) && isForce(item) && a.type === "attack";
+      if (!strikesOn && (!hasResources(a, cast) || isFollowUpStep(a))) continue;
+      const calling = callingOf(item, a);
+      if (calling) {
+        if (there || concentratesOn(actor, item)) {
+          active.add(item.name);
+          continue;
+        }
+        if (a.canSummon === false) continue;
+        const level = item.type === "spell" ? Number(item.system.level) || 0 : 0;
+        const method = String(item.system?.method ?? "");
+        push(
+          {
+            uuid: a.uuid,
+            label: level ? `${item.name} [level ${level} spell]` : item.name,
+            timing,
+            rangeFt: null,
+            targeted: false,
+            maxTargets: 0,
+            aims: "ally",
+            note: "",
+            calls: { name: calling.name, rangeFt: calling.rangeFt, force: calling.force },
+            item: item.name,
+            via: cast?.item?.name,
+            slot: Boolean(level && !cast && ["spell", "pact", ""].includes(method)) || undefined,
+            concentration:
+              Boolean(a.duration?.concentration || hasProp(item, "concentration")) || undefined,
+            limited: Boolean(a.uses?.max || item.system?.uses?.max || cast?.uses?.max) || undefined,
+          },
+          a,
+          cast,
+        );
+        continue;
+      }
       if (
         a.type === "attack" &&
         (!canFireUnattended(item, midi) || blockedByShield(item, actor, midi))
@@ -554,7 +591,10 @@ export function readSheet(
       if (
         mark
           ? concentratesOn(actor, item)
-          : a.type === "utility" && !targeted && alreadyOn(actor, a)
+          : // Casting Bane again on the same foes every round only ends the Bane that is on them.
+            targeted && !strikesOn && concentratesOn(actor, item)
+            ? true
+            : a.type === "utility" && !targeted && alreadyOn(actor, a)
       ) {
         active.add(item.name);
         continue;
@@ -591,9 +631,13 @@ export function readSheet(
         via: cast?.item?.name,
         weapon: (weapon && a.type === "attack") || undefined,
         light: (weapon && hasProp(item, "lgt")) || undefined,
-        slot: Boolean(level && !cast && ["spell", "pact", ""].includes(method)) || undefined,
+        slot:
+          Boolean(level && !cast && !strikesOn && ["spell", "pact", ""].includes(method)) ||
+          undefined,
         concentration:
-          Boolean(a.duration?.concentration || hasProp(item, "concentration")) || undefined,
+          (!strikesOn && Boolean(a.duration?.concentration || hasProp(item, "concentration"))) ||
+          undefined,
+        force: strikesOn || undefined,
         limited: Boolean(a.uses?.max || item.system?.uses?.max || cast?.uses?.max) || undefined,
         imposes: statuses.length ? statuses : undefined,
         saveOnly: (a.type === "save" && !harm) || undefined,

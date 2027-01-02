@@ -39,6 +39,7 @@ import { registerSettings } from "./settings";
 import { registerSocial } from "./social";
 import { PC_SYSTEM } from "./prompt";
 import { markSurprised } from "./surprise";
+import { watchSummons } from "./summons";
 import { watchLeftovers } from "./tidy";
 import { playTurn, readTurn, takeTurn } from "./turn";
 
@@ -117,6 +118,7 @@ Hooks.once("ready", () => {
   watchCommands();
   watchDeeds();
   watchFalls();
+  watchSummons();
   watchLeftovers();
   watchLeaders(tellNews);
   // The first canvasReady of a session fires before `ready`, and right after `ready` this client may

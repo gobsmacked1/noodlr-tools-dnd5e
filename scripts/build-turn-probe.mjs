@@ -19,7 +19,8 @@ const result = await build({
     contents: `export { snapshot, roleOf } from "./src/snapshot";
 export { describeMenu, validateChoice, fallbackChoice } from "./src/menu";
 export { carryOut } from "./src/act";
-export { inWords } from "./src/turn";`,
+export { inWords } from "./src/turn";
+export { watchSummons, calledBy } from "./src/summons";`,
     resolveDir: process.cwd(),
     loader: "ts",
   },
@@ -458,6 +459,71 @@ async function probe(NoodlrTurn, PART, NAMES) {
       await NoodlrTurn.carryOut(c, s, new AbortController().signal);
       await sleep(800);
       log.push(`   fighter from 4,26 to ${fighter._source.x / g},${fighter._source.y / g}`);
+    }
+
+    // A Spiritual Weapon: cast, struck with again, gone with the concentration; a defender with its own turn.
+    if (PART === "summons") {
+      NoodlrTurn.watchSummons();
+      const actorsBefore = new Set(game.actors.map((a) => a.id));
+      const copy = (n, i, j) => bring("", n, i, j, 1, game.actors.getName(n).toObject());
+      const cleric = await copy("PT Cleric", 5, 5);
+      const artificer = await copy("PT Artificer", 5, 12);
+      const wizard = await copy("PT Wizard", 9, 11);
+      const ogre = await bring("mm", "Ogre", 12, 5, -1);
+      const other = await bring("mm", "Ogre", 14, 7, -1);
+      await fight([cleric, artificer, wizard, ogre, other]);
+      for (const c of [cleric])
+        for (const i of c.actor.items.filter((x) => x.name === "Spiritual Weapon"))
+          log.push(
+            `   ${i.name}: ${[...i.system.activities].map((a) => `${a.type}/${a.activation?.type}/conc ${a.duration?.concentration}/slot ${a.consumption?.spellSlot}`).join("; ")}`,
+          );
+      const name = (s, t) => [...s.creatures].find(([, d]) => d.id === t.id)[0];
+      const state = (t) =>
+        `   concentrates on ${[...(t.actor.concentration?.items ?? [])].map((i) => i.name).join(", ") || "nothing"}; L2 slots ${t.actor.system.spells.spell2?.value}; called: ${
+          scene.tokens
+            .filter((x) => NoodlrTurn.calledBy(x))
+            .map((x) => `${x.name} at ${x._source.x / g},${x._source.y / g} side ${x.disposition}`)
+            .join("; ") || "nobody"
+        }; order: ${combat.turns.map((c) => `${c.name} ${c.initiative}`).join(", ")}`;
+      const offers = (t, re) =>
+        read(t)
+          .npc.activities.filter((a) => re.test(a.label))
+          .map((a) => `${a.key} (${a.timing})`)
+          .join(", ") || "none";
+      const blow = (foe) => (s) => ({
+        bonus: { use: key(s, /^Spiritual Weapon/), targets: [name(s, foe)] },
+      });
+      log.push(`   offered: ${offers(cleric, /Spiritual/)}`);
+      await play(cleric, blow(ogre), "Spiritual Weapon", [ogre, other]);
+      log.push(state(cleric), `   offered next: ${offers(cleric, /Spiritual/)}`);
+      await play(cleric, blow(other), "strikes again, at the other", [ogre, other]);
+      log.push(state(cleric));
+      await play(
+        artificer,
+        (s) => ({ bonus: { use: key(s, /Steel Defender/), targets: [] } }),
+        "Steel Defender",
+        [artificer],
+      );
+      log.push(state(artificer), `   offered next: ${offers(artificer, /Defender/)}`);
+      const defender = scene.tokens.find((t) => /defender/i.test(t.name));
+      if (defender) log.push(NoodlrTurn.describeMenu(read(defender).npc).slice(0, 900));
+      await play(
+        wizard,
+        (s) => ({ bonus: { use: key(s, /Misty Step/), targets: [name(s, other)] } }),
+        "Misty Step",
+        [wizard],
+      );
+      log.push(`   wizard at ${wizard._source.x / g},${wizard._source.y / g}`);
+      await cleric.actor.endConcentration?.();
+      await sleep(2500);
+      log.push(`concentration ended:`, state(cleric));
+      const made = game.actors.filter((a) => !actorsBefore.has(a.id) && !mine(a.name));
+      log.push(`   actors dnd5e made: ${made.map((a) => a.name).join(", ") || "none"}`);
+      for (const a of made.filter((a) => a.flags?.dnd5e?.isAutoImported)) await a.delete();
+      const guests = game.users.filter((u) => /^Guest/.test(u.name));
+      log.push(
+        `   guests may create actors: ${guests.map((u) => u.can("ACTOR_CREATE")).join(", ")}`,
+      );
     }
 
     if (PART === "menus") {

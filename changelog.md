@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.19.0
+
+- **Summoning in a fight.** Creatures, and characters the module plays, call their helpers: a Steel Defender, a steed, a summoned beast or fey. It appears beside its caller or beside a foe, fights on its caller's side, and takes its turn right after them. dnd5e must know which creature it is; spells that ask you to pick one (Find Familiar) are left to people.
+- **Spiritual Weapon** appears beside a foe and strikes at once, then flies up to 20 feet and strikes again each turn as a bonus action. It takes no turn of its own, is never a target, and goes when the spell does.
+- **Companions keep up.** Out of combat a summoned creature follows its caller.
+- Players who may not create actors can summon all the same: the Gamemaster's client makes the creature for them.
+- **Teleporting.** Misty Step, Dimension Door, a Blink Dog's teleport and the like take their user beside a foe before the blow, or away from its foes after it, always to a safe place in sight.
+- Jumps are measured from a running start, as the rules have it: hardly anyone jumped before.
+- A spell that is still being concentrated on is not cast again on the same foes.
+- A model that picks an action as its bonus action is told plainly that it is an action.
+- A flier overhead is described as out of reach, not as behind a wall.
+
 ## 0.18.0
 
 - **Creatures fly.** Those quicker in the air than on foot go over creatures and bad ground, come down to strike, shoot from where they are, and end their turn out of reach when nobody is close. They keep under the ceiling of the map's level. Distances count height everywhere: a sword does not reach what is twenty feet up, a bow does.

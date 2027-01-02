@@ -2,6 +2,7 @@
 // sheet (sheet.ts), whom it perceives and how far each is to walk, where it could hide, whom its areas
 // would catch. Everything is read, nothing is changed.
 
+import { isForceToken } from "./summons";
 import { bestAim, type Aim, type Area, type Point, type Target } from "./area";
 import { MODULE_ID } from "./constants";
 import { gapFt } from "./help";
@@ -274,7 +275,12 @@ export function snapshot(
   const size = (t: any) => Math.max(Number(t.width) || 1, Number(t.height) || 1);
   const seen = (canvas.tokens?.placeables ?? []).filter(
     (t: any) =>
-      t.document !== token && !t.document.hidden && t.actor && perceives(token, t.document),
+      t.document !== token &&
+      !t.document.hidden &&
+      t.actor &&
+      // A Spiritual Weapon is nobody to strike at or to heal.
+      !isForceToken(t.document) &&
+      perceives(token, t.document),
   );
   const rows = seen
     .map((t: any) => {
