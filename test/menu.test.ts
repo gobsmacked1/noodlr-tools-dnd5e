@@ -125,6 +125,35 @@ test("a turn spoiled only by its bonus action is kept without it", () => {
   assert.deepEqual(kept?.action, { use: "a2", targets: ["Goblin"] });
   assert.equal(kept?.bonus, null);
 
+  // Both take a slot, and the bonus action would bring back a friend who is down: that one is kept.
+  const word = {
+    ...boss.activities[1],
+    key: "a5",
+    label: "Healing Word",
+    timing: "bonus" as const,
+    aims: "ally" as const,
+    rangeFt: 60,
+    melee: false,
+    slot: true,
+    note: "heals about 5",
+  };
+  const bolt = { ...boss.activities[1], key: "a6", label: "Guiding Bolt", slot: true };
+  const friend = { ...boss.creatures[0], name: "Friend", side: "ally" as const, walkFt: undefined };
+  const at = (state: string, dead = false) => ({
+    ...boss,
+    activities: [boss.activities[0], bolt, word],
+    creatures: [...boss.creatures, { ...friend, state, dead }],
+  });
+  const both = {
+    action: { use: "a6", targets: ["PT Fighter"] },
+    bonus: { use: "a5", targets: ["Friend"] },
+  };
+  const saved = withoutBonus(both, at("down"));
+  assert.equal(saved?.bonus?.use, "a5");
+  assert.notEqual(saved?.action.use, "a6");
+  assert.equal(withoutBonus(both, at("hurt"))?.action.use, "a6", "only hurt: the attack stays");
+  assert.equal(withoutBonus(both, at("down", true))?.bonus ?? null, null, "dead: no use");
+
   const farMark = {
     action: { use: "a1", targets: ["PT Fighter"] },
     bonus: { use: "a4", targets: ["PT Wizard"] },

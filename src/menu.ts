@@ -478,6 +478,33 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
 }
 
 /**
+ * A refused reply that gave a spell slot to both its action and its bonus action, where the bonus action brings
+ * back a friend who is down: that one counts, with the best action that needs no slot. The attack used to be
+ * kept instead, and a Rogue died in reach of the Cleric's Mass Healing Word (2027-01-01).
+ */
+function rescue(raw: any, npc: NpcSnap): Choice | null {
+  const slotOf = (timing: string) =>
+    npc.activities.some((a) => a.timing === timing && a.slot) ? timing : null;
+  if (!raw?.bonus || !slotOf("action") || !slotOf("bonus")) return null;
+  const free = {
+    ...npc,
+    activities: npc.activities.filter((a) => a.timing !== "action" || !a.slot),
+  };
+  const plan = fallbackChoice(free);
+  for (const move of [raw.move ?? null, plan.move, null])
+    try {
+      const c = validateChoice({ ...raw, move, action: plan.action }, free);
+      const spell = npc.activities.find((a) => a.key === c.bonus?.use);
+      const saved = (c.bonus?.targets ?? []).some((n) =>
+        npc.creatures.some((x) => x.name === n && x.side === "ally" && !standing(x) && !x.dead),
+      );
+      return spell?.slot && /^heals/.test(spell.note) && saved ? c : null;
+    } catch {
+      // Not with that move: the next.
+    }
+  return null;
+}
+/**
  * What is left of a refused reply when only its bonus action was at fault: the same turn without it, or
  * null. A Ranger twice lost a good action to a bonus action the rules did not allow (2026-12-31).
  */
@@ -486,6 +513,11 @@ export function withoutBonus(raw: any, npc: NpcSnap): Choice | null {
     .trim()
     .toLowerCase();
   if (!raw?.bonus || !use || use === "none") return null;
+  const first = npc.activities.find(
+    (a) => a.key.toLowerCase() === use || a.label.toLowerCase() === use,
+  );
+  const saving = first?.slot ? rescue(raw, npc) : null;
+  if (saving) return saving;
   try {
     return validateChoice({ ...raw, bonus: null }, npc);
   } catch {
