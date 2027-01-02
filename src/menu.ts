@@ -368,7 +368,12 @@ export function validateChoice(raw: any, npc: NpcSnap): Choice {
     if (a.timing !== timing)
       throw new Error(
         timing === "bonus"
-          ? `${a.label} is not a bonus action but an action: it can only take the place of the action you chose`
+          ? `${a.label} is an action, not a bonus action. To use it, give it as "action" in place of the one you chose. Your bonus actions: ${
+              npc.activities
+                .filter((x) => x.timing === "bonus")
+                .map((x) => `${x.key} (${x.label})`)
+                .join(", ") || "none"
+            }; or leave the bonus out`
           : `${a.label} is not an action but a bonus action`,
       );
     if (a.area) {

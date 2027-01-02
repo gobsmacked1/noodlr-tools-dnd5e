@@ -124,6 +124,15 @@ test("a turn spoiled only by its bonus action is kept without it", () => {
     action: { use: "a1", targets: ["PT Fighter"] },
     bonus: { use: "a4", targets: ["PT Wizard"] },
   };
+  // An action given as the bonus action: the refusal says where it belongs, and what is open instead.
+  assert.throws(
+    () =>
+      validateChoice(
+        { action: { use: "a1", targets: ["PT Fighter"] }, bonus: { use: "a2" } },
+        ranger,
+      ),
+    /Cure Wounds is an action, not a bonus action.*Your bonus actions: a4 \(Hunter.s Mark\)/,
+  );
   assert.throws(() => validateChoice(farMark, ranger), /out of reach/);
   assert.equal(withoutBonus(farMark, ranger)?.action.use, "a1");
 
